@@ -474,6 +474,28 @@ console.log("\n--- light / dark mode ---");
     !/stroke="#[0-9a-fA-F]{6}"/.test($("chartSvg").innerHTML), $("chartSvg").innerHTML.slice(0, 120));
 }
 
+console.log("\n--- back to the showcase ---");
+{
+  // jsdom serves this page at "/", i.e. the standalone case.
+  const a = $("showcaseLink");
+  check("the app bar has a showcase link", !!a);
+  check("it is hidden when the app owns the root", a?.hidden === true,
+    `hidden=${a?.hidden}`);
+
+  // The decision is a pure function of the path, so both mounts are testable
+  // without standing the app up twice.
+  const f = w.showcaseHref;
+  check("showcaseHref is reachable for testing", typeof f === "function");
+  if (typeof f === "function") {
+    check("no link when served at the root", f("/") === null, String(f("/")));
+    check("no link for an empty path", f("") === null, String(f("")));
+    check("links to the showcase when mounted under a prefix",
+      f("/portfolio-manager/app/") === "/", String(f("/portfolio-manager/app/")));
+    check("any prefix implies something else owns the root",
+      f("/anything/else/") === "/", String(f("/anything/else/")));
+  }
+}
+
 console.log("\n--- icon and profile links ---");
 {
   const icon = d.querySelector('link[rel="icon"]');

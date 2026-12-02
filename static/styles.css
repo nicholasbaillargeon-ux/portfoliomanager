@@ -245,6 +245,15 @@ body {
 
 .bar-divider { width: 1px; height: 26px; background: rgba(255, 255, 255, .22); }
 
+/* The way back to the showcase, in the app bar rather than floating over the
+   table — this app owns its header and a fixed corner pill would sit on top of
+   the data, and of the undo bar. Hidden unless app.js finds a prefix. */
+/* btn-onbar was only ever used on <button>, so it never needed to say this. */
+.bar-back { padding: 8px 14px 8px 11px; text-decoration: none; }
+.bar-back[hidden] { display: none; }
+.bar-back svg { width: 17px; height: 17px; flex: none; }
+@media (max-width: 860px) { .bar-back span { display: none; } .bar-back { padding: 8px 11px; } }
+
 /* GitHub / LinkedIn / theme — one square icon-button family. */
 .icon-btn {
   width: 38px;

@@ -43,6 +43,34 @@ const prettyDate = (iso) => {
   return `${m}/${d}/${y}`;
 };
 
+/* ------------------------------------------------- back to the showcase */
+
+/**
+ * Where the showcase lives, or null when there isn't one.
+ *
+ * The page cannot be told this by the server: behind the combined showcase,
+ * nginx strips the /portfolio-manager/app/ prefix, so the app only ever sees
+ * "/" either way. The BROWSER is the only one holding the real path, which is
+ * why this is decided here and not in app.py.
+ *
+ * Served standalone the path is "/" and this app owns the root, so a link to
+ * "/" would reload the page rather than go anywhere — hence null. Served under
+ * any prefix, something else owns the root, and that something is the showcase.
+ */
+function showcaseHref(pathname = location.pathname) {
+  const p = String(pathname || "/");
+  return p === "/" || p === "" ? null : "/";
+}
+
+function wireShowcaseLink() {
+  const a = $("showcaseLink");
+  if (!a) return;
+  const href = showcaseHref();
+  if (!href) return;              // standalone: leave it hidden
+  a.href = href;
+  a.hidden = false;
+}
+
 /* ----------------------------------------------------------------- theme */
 
 /**
@@ -1494,6 +1522,8 @@ document.addEventListener("click", async (e) => {
 });
 
 /* ---------------------------------------------------------------- wiring */
+
+wireShowcaseLink();
 
 // Theme first: applyTheme() touches CHART/SERIES, which are declared further
 // up with const, so this cannot run from beside the theme functions.

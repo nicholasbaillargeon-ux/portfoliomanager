@@ -36,6 +36,18 @@
 
 <!-- ============================================================== app bar -->
 <header class="appbar">
+  <!-- Back to the showcase. Starts hidden and is revealed by app.js ONLY when
+       the page is served under a prefix — standalone on :8100 this app owns
+       "/" itself, so the link would just reload the page. -->
+  <a class="btn-onbar bar-back" id="showcaseLink" href="/" hidden
+     title="Back to all projects">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M15 19l-7-7 7-7"/>
+    </svg>
+    <span>All projects</span>
+  </a>
+
   <div class="brand">
     <span class="brand-mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
