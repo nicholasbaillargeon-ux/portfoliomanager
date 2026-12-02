@@ -1,0 +1,12 @@
+{
+  "name": "grandpa-app-frontend-tests",
+  "private": true,
+  "type": "module",
+  "description": "DOM tests for static/app.js. Run: npm install && node frontend.mjs",
+  "scripts": {
+    "test": "node frontend.mjs"
+  },
+  "dependencies": {
+    "jsdom": "^25.0.0"
+  }
+}

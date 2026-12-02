@@ -1,0 +1,16 @@
+[Unit]
+Description=Grandpa's Stock Portfolio Manager (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nbaillar
+WorkingDirectory=/home/nbaillar/grandpa_app
+Environment=GRANDPA_DB=/home/nbaillar/grandpa_app/portfolio.db
+ExecStart=/home/nbaillar/grandpa_app/.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8100
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

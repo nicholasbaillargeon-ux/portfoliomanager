@@ -1,0 +1,1532 @@
+/* Grandpa's Stock Portfolio Manager — front end */
+
+const $ = (id) => document.getElementById(id);
+let DATA = { lots: [], sales: [], totals: {}, accounts: [] };
+let sortState = { holdings: { key: "purchase_date", dir: -1 }, sales: { key: "sale_date", dir: -1 } };
+
+/* ------------------------------------------------------------ formatting */
+
+const usd = (v, dash = "—") =>
+  v === null || v === undefined || Number.isNaN(v)
+    ? dash
+    : (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const usdSigned = (v) =>
+  v === null || v === undefined || Number.isNaN(v)
+    ? "—"
+    : (v >= 0 ? "+$" : "-$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const num = (v, d = 4) =>
+  v === null || v === undefined || Number.isNaN(v)
+    ? "—"
+    : Number(v).toLocaleString("en-US", { maximumFractionDigits: d });
+
+const pct = (v) => (v === null || v === undefined || Number.isNaN(v) ? "" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
+
+const cls = (v) => (v === null || v === undefined ? "muted" : v > 0 ? "pos" : v < 0 ? "neg" : "");
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/** Today in the VIEWER's timezone. toISOString() gives the UTC date, which is
+    already tomorrow for the Americas late in the evening — that made the purchase
+    date default to a future day and the price lookup rightly refuse it. */
+function todayISO() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const prettyDate = (iso) => {
+  if (!iso) return "—";
+  const [y, m, d] = iso.split("-");
+  return `${m}/${d}/${y}`;
+};
+
+/* ----------------------------------------------------------------- theme */
+
+/**
+ * Light / dark. The chosen theme is stamped on <html data-theme> — the same
+ * attribute an inline <script> in index.html sets before first paint — and
+ * remembered per browser. With nothing remembered we follow the OS setting,
+ * so the first visit already looks right.
+ */
+const THEME_KEY = "gp-theme";
+
+function storedTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === "light" || v === "dark" ? v : null;
+  } catch (e) {
+    return null;                        // private mode / blocked storage
+  }
+}
+
+function systemTheme() {
+  try {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  } catch (e) {
+    return "light";
+  }
+}
+
+/** Read a themed custom property, falling back to the light value. */
+function themeColor(name, fallback) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+/** The chart's SVG reads the CSS variables directly; the legend and tooltip
+    swatches are inline styles, so they need re-reading when the theme flips. */
+function syncChartColors() {
+  CHART.COLORS.value = themeColor("--series-value", "#2a78d6");
+  CHART.COLORS.cost = themeColor("--series-cost", "#6f6f6a");
+  SERIES[0].color = CHART.COLORS.value;
+  SERIES[1].color = CHART.COLORS.cost;
+}
+
+function applyTheme(theme, persist = false) {
+  const next = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", next);
+  if (persist) {
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+  }
+  const btn = $("themeBtn");
+  if (btn) {
+    const to = next === "dark" ? "light" : "dark";
+    btn.setAttribute("aria-pressed", String(next === "dark"));
+    btn.setAttribute("aria-label", `Switch to ${to} mode`);
+    btn.title = `Switch to ${to} mode`;
+  }
+  syncChartColors();
+  // The SVG is static markup, so redraw it to pick up the new swatch colours.
+  if (CHART.data && !$("tab-chart").hidden) renderChart();
+  return next;
+}
+
+function currentTheme() {
+  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+}
+
+function toast(msg, isErr = false) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "show" + (isErr ? " err" : "");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.className = ""), isErr ? 5000 : 2600);
+}
+
+/* ------------------------------------------------------------------- API */
+
+/**
+ * Make a request path relative to wherever this page is actually served from.
+ * Call sites keep writing "/api/portfolio" because that reads as the route it
+ * is; dropping the leading slash is what lets the same build serve standalone
+ * at "/" and behind the showcase proxy at "/portfolio-manager/app/".
+ */
+const url = (path) => String(path).replace(/^\//, "");
+
+async function api(path, opts = {}) {
+  const res = await fetch(url(path), {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  if (!res.ok) {
+    let msg = `Error ${res.status}`;
+    try {
+      const j = await res.json();
+      if (typeof j.detail === "string") msg = j.detail;
+      else if (Array.isArray(j.detail)) msg = j.detail.map((d) => `${d.loc?.slice(-1)[0]}: ${d.msg}`).join("; ");
+    } catch (_) {}
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+async function load(refresh = false) {
+  const btn = $("refreshBtn");
+  btn.disabled = true;
+  btn.textContent = refresh ? "↻ Refreshing…" : btn.textContent;
+  try {
+    DATA = await api(`/api/portfolio${refresh ? "?refresh=true" : ""}`);
+    render();
+    // Keep the chart in step with the table. The server caches history by a
+    // portfolio fingerprint, so an unchanged portfolio costs a few milliseconds.
+    if (CHART.data && !$("tab-chart").hidden) loadHistory(CHART.range);
+    else if (CHART.data) CHART.data = null;
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "↻ Refresh Prices";
+  }
+}
+
+/* ---------------------------------------------------------------- render */
+
+function render() {
+  $("asof").textContent = "Prices as of " + DATA.as_of;
+  renderCards();
+  renderTabCounts();
+  renderHoldings();
+  renderSales();
+  const dl = $("brokerList");
+  dl.innerHTML = [...new Set(DATA.lots.map((l) => l.broker).filter(Boolean))]
+    .map((b) => `<option value="${esc(b)}">`)
+    .join("");
+}
+
+function renderCards() {
+  const t = DATA.totals;
+  // The first two tiles are the headline figures and are rendered double-width;
+  // a flat grid of eight equal tiles gives the reader nothing to land on first.
+  const cards = [
+    { label: "Market Value", value: usd(t.market_value), sub: `${t.open_lots || 0} open position(s)`, hero: true, key: true },
+    {
+      label: "Unrealized Gain / Loss",
+      value: usdSigned(t.unrealized_gain),
+      sub: t.unrealized_gain_pct != null ? `${pct(t.unrealized_gain_pct)} on ${usd(t.cost_open)} cost` : "",
+      color: cls(t.unrealized_gain),
+    },
+    { label: "Today's Change", value: usdSigned(t.day_change_total), sub: "live vs. previous close", color: cls(t.day_change_total) },
+    { label: "Realized Gain / Loss", value: usdSigned(t.realized_gain), sub: `${usd(t.proceeds_total)} total proceeds`, color: cls(t.realized_gain) },
+    { label: "Short Term Realized", value: usdSigned(t.short_term_gain), sub: "held 1 year or less", color: cls(t.short_term_gain) },
+    { label: "Long Term Realized", value: usdSigned(t.long_term_gain), sub: "held more than 1 year", color: cls(t.long_term_gain) },
+    { label: "Total Gain / Loss", value: usdSigned(t.total_gain), sub: "realized + unrealized", color: cls(t.total_gain), hero: true },
+    { label: "Transaction Costs", value: usd(t.fees_paid), sub: "buy + sell fees paid" },
+  ];
+  // Total Gain / Loss is the second headline, so lift it out of position 7.
+  const hero = cards.filter((c) => c.hero);
+  const rest = cards.filter((c) => !c.hero);
+
+  $("cards").innerHTML = [...hero, ...rest]
+    .map((c) => {
+      const rail = c.key ? " is-key" : c.color === "pos" ? " is-pos" : c.color === "neg" ? " is-neg" : "";
+      return `<div class="card${c.hero ? " card-hero" : ""}${rail}">
+        <div class="label">${c.label}</div>
+        <div class="value ${c.color || ""}">${c.value}</div>
+        <div class="sub">${c.sub || "&nbsp;"}</div>
+      </div>`;
+    })
+    .join("");
+}
+
+/** Row counts on the tabs, so a section's size is visible before you open it. */
+function renderTabCounts() {
+  const set = (id, n) => { const el = $(id); if (el) el.textContent = n ? String(n) : ""; };
+  set("countHoldings", DATA.lots.length);
+  set("countSales", DATA.sales.length);
+}
+
+function sortRows(rows, state) {
+  const { key, dir } = state;
+  return [...rows].sort((a, b) => {
+    let x = a[key], y = b[key];
+    if (x === null || x === undefined) return 1;
+    if (y === null || y === undefined) return -1;
+    if (typeof x === "string") return x.localeCompare(y) * dir;
+    return (x - y) * dir;
+  });
+}
+
+function renderHoldings() {
+  const q = $("hFilter").value.trim().toLowerCase();
+  const show = $("hShow").value;
+  let rows = DATA.lots.filter((l) => {
+    if (show === "open" && l.is_closed) return false;
+    if (show === "closed" && !l.is_closed) return false;
+    if (!q) return true;
+    return `${l.symbol} ${l.stock_name} ${l.account_label} ${l.notes}`.toLowerCase().includes(q);
+  });
+  rows = sortRows(rows, sortState.holdings);
+
+  $("holdingsEmpty").hidden = DATA.lots.length > 0;
+  $("holdingsTable").parentElement.hidden = DATA.lots.length === 0;
+
+  $("holdingsBody").innerHTML = rows
+    .map((l) => {
+      const priceCell =
+        l.live_price == null
+          ? `<span class="muted" title="${esc(l.quote_error || "no data")}">n/a</span>`
+          : usd(l.live_price) + (l.quote_stale ? ' <span class="muted" title="cached">*</span>' : "");
+      return `<tr class="${l.is_closed ? "closed" : ""}">
+        <td class="ta-l"><span class="sym">${esc(l.symbol)}</span><br><span class="name">${esc(l.stock_name)}</span></td>
+        <td class="ta-l">${esc(l.account_label)}</td>
+        <td>${prettyDate(l.purchase_date)}</td>
+        <td>${num(l.shares)}</td>
+        <td>${usd(l.price)}</td>
+        <td>${usd(l.fee)}</td>
+        <td>${usd(l.total_cost)}</td>
+        <td>${priceCell}</td>
+        <td>${usd(l.day_close)}</td>
+        <td class="${cls(l.close_vs_purchase_per_share)}">${usdSigned(l.close_vs_purchase_per_share)}</td>
+        <td class="${cls(l.close_vs_purchase_total)}">${usdSigned(l.close_vs_purchase_total)}</td>
+        <td>${l.shares_sold ? `<a href="#" class="btn-ghost" data-sales="${l.id}">${num(l.shares_sold)}</a>` : "0"}</td>
+        <td><strong>${num(l.shares_remaining)}</strong></td>
+        <td>${usd(l.market_value)}</td>
+        <td class="${cls(l.unrealized_gain)}">${usdSigned(l.unrealized_gain)}
+          <div class="name">${pct(l.unrealized_gain_pct)}</div></td>
+        <td class="${cls(l.realized_gain)}">${l.shares_sold ? usdSigned(l.realized_gain) : "—"}</td>
+        <td>${
+          l.is_closed
+            ? '<span class="pill pill-closed">Sold Out</span>'
+            : `<span class="pill ${l.term_if_sold_today === "Long Term" ? "pill-long" : "pill-short"}"
+                 title="${l.days_held_to_date} days held">${l.term_if_sold_today}</span>`
+        }</td>
+        <td style="white-space:nowrap">
+          ${l.is_closed ? "" : `<button class="btn-sm btn-primary" data-sell="${l.id}">Sell</button>`}
+          <button class="btn-sm" data-edit="${l.id}">Edit</button>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  const sum = (f) => rows.reduce((a, r) => a + (f(r) || 0), 0);
+  $("holdingsFoot").innerHTML = rows.length
+    ? `<tr>
+        <td class="ta-l">${rows.length} row(s)</td><td></td><td></td>
+        <td>${num(sum((r) => r.shares))}</td><td></td>
+        <td>${usd(sum((r) => r.fee))}</td>
+        <td>${usd(sum((r) => r.total_cost))}</td>
+        <td></td><td></td><td></td>
+        <td class="${cls(sum((r) => r.close_vs_purchase_total))}">${usdSigned(sum((r) => r.close_vs_purchase_total))}</td>
+        <td>${num(sum((r) => r.shares_sold))}</td>
+        <td>${num(sum((r) => r.shares_remaining))}</td>
+        <td>${usd(sum((r) => r.market_value))}</td>
+        <td class="${cls(sum((r) => r.unrealized_gain))}">${usdSigned(sum((r) => r.unrealized_gain))}</td>
+        <td class="${cls(sum((r) => r.realized_gain))}">${usdSigned(sum((r) => r.realized_gain))}</td>
+        <td></td><td></td>
+      </tr>`
+    : "";
+}
+
+function renderSales() {
+  const term = $("sTerm").value;
+  const year = $("sYear").value;
+
+  const years = [...new Set(DATA.sales.map((s) => s.sale_date.slice(0, 4)))].sort().reverse();
+  const sel = $("sYear");
+  if (sel.dataset.years !== years.join(",")) {
+    sel.dataset.years = years.join(",");
+    sel.innerHTML = `<option value="all">All years</option>` + years.map((y) => `<option value="${y}">${y}</option>`).join("");
+    sel.value = year && (year === "all" || years.includes(year)) ? year : "all";
+  }
+
+  let rows = DATA.sales.filter(
+    (s) => (term === "all" || s.term === term) && (sel.value === "all" || s.sale_date.startsWith(sel.value))
+  );
+  rows = sortRows(rows, sortState.sales);
+
+  $("salesEmpty").hidden = DATA.sales.length > 0;
+  $("salesTable").parentElement.hidden = DATA.sales.length === 0;
+
+  $("salesBody").innerHTML = rows
+    .map(
+      (s) => `<tr>
+      <td class="ta-l"><span class="sym">${esc(s.symbol)}</span><br><span class="name">${esc(s.stock_name)}</span></td>
+      <td class="ta-l">${esc(s.account_label)}</td>
+      <td>${prettyDate(s.purchase_date)}</td>
+      <td>${usd(s.purchase_price)}</td>
+      <td>${prettyDate(s.sale_date)}</td>
+      <td>${num(s.shares_sold)}</td>
+      <td>${usd(s.sale_price)}</td>
+      <td>${usd(s.sale_fee)}</td>
+      <td>${usd(s.proceeds)}</td>
+      <td>${usd(s.cost_basis)}</td>
+      <td class="${cls(s.gain)}">${usdSigned(s.gain)}<div class="name">${pct(s.gain_pct)}</div></td>
+      <td>${num(s.days_held, 0)}</td>
+      <td><span class="pill ${s.term === "Long Term" ? "pill-long" : "pill-short"}">${s.term}</span></td>
+      <td><button class="btn-sm btn-danger" data-delsale="${s.id}">Delete</button></td>
+    </tr>`
+    )
+    .join("");
+
+  const sum = (f) => rows.reduce((a, r) => a + (f(r) || 0), 0);
+  const st = rows.filter((r) => r.term === "Short Term").reduce((a, r) => a + r.gain, 0);
+  const lt = rows.filter((r) => r.term === "Long Term").reduce((a, r) => a + r.gain, 0);
+  $("salesFoot").innerHTML = rows.length
+    ? `<tr>
+        <td class="ta-l">${rows.length} sale(s)</td><td></td><td></td><td></td><td></td>
+        <td>${num(sum((r) => r.shares_sold))}</td><td></td>
+        <td>${usd(sum((r) => r.sale_fee))}</td>
+        <td>${usd(sum((r) => r.proceeds))}</td>
+        <td>${usd(sum((r) => r.cost_basis))}</td>
+        <td class="${cls(sum((r) => r.gain))}">${usdSigned(sum((r) => r.gain))}</td>
+        <td></td>
+        <td class="ta-l" style="white-space:normal">
+          <span class="pill pill-short">Short ${usdSigned(st)}</span>
+          <span class="pill pill-long">Long ${usdSigned(lt)}</span>
+        </td>
+        <td></td>
+      </tr>`
+    : "";
+}
+
+/* -------------------------------------------------------------- sorting */
+
+function wireSort(tableId, stateKey, rerender) {
+  const heads = $(tableId).querySelectorAll("th[data-sort]");
+  // Mark which column is sorted and which way, so the arrow in the header is
+  // driven by state rather than by whichever cell was clicked last.
+  const paint = () => {
+    const st = sortState[stateKey];
+    heads.forEach((th) => {
+      if (th.dataset.sort === st.key) th.setAttribute("aria-sort", st.dir > 0 ? "ascending" : "descending");
+      else th.removeAttribute("aria-sort");
+    });
+  };
+  heads.forEach((th) => {
+    th.addEventListener("click", () => {
+      const key = th.dataset.sort;
+      const st = sortState[stateKey];
+      st.dir = st.key === key ? -st.dir : 1;
+      st.key = key;
+      paint();
+      rerender();
+    });
+  });
+  paint();
+}
+
+/* ----------------------------------------------------------------- tabs */
+
+const TABS = ["holdings", "chart", "sales", "add"];
+
+const tabButtons = [...document.querySelectorAll(".tab")];
+
+function selectTab(tab) {
+  tabButtons.forEach((t) => {
+    const on = t === tab;
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+  });
+  TABS.forEach((n) => ($(`tab-${n}`).hidden = n !== tab.dataset.tab));
+  // The chart needs a real width to lay out, so draw it once it is visible.
+  if (tab.dataset.tab === "chart") {
+    if (!CHART.data) loadHistory();
+    else renderChart();
+  }
+}
+
+tabButtons.forEach((tab, i) => {
+  tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1;
+  tab.addEventListener("click", () => selectTab(tab));
+  // A tablist is one stop in the tab order; the arrow keys move within it.
+  tab.addEventListener("keydown", (e) => {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    let next = null;
+    if (step) next = tabButtons[(i + step + tabButtons.length) % tabButtons.length];
+    else if (e.key === "Home") next = tabButtons[0];
+    else if (e.key === "End") next = tabButtons[tabButtons.length - 1];
+    if (!next) return;
+    e.preventDefault();
+    selectTab(next);
+    next.focus();
+  });
+});
+
+/* -------------------------------------------------------------- add form */
+
+function addReadout() {
+  const sh = parseFloat($("a_shares").value);
+  const pr = parseFloat($("a_price").value);
+  const fee = parseFloat($("a_fee").value) || 0;
+  if (!(sh > 0) || !(pr >= 0)) {
+    $("addReadout").innerHTML = "Enter shares and price to see the total cost.";
+    return;
+  }
+  const total = sh * pr + fee;
+  $("addReadout").innerHTML =
+    `${num(sh)} shares × ${usd(pr)} = <b>${usd(sh * pr)}</b>` +
+    (fee ? ` &nbsp;+&nbsp; ${usd(fee)} transaction cost` : "") +
+    `<br>Total cost out of pocket: <b>${usd(total)}</b> &nbsp;·&nbsp; cost per share <b>${usd(total / sh)}</b>`;
+}
+["a_shares", "a_price", "a_fee"].forEach((id) => $(id).addEventListener("input", addReadout));
+
+/* ------------------------------------------------- symbol search combobox */
+
+/**
+ * Turn an <input> + <ul> pair into a type-ahead symbol picker.
+ * Typing a company name or ticker queries /api/search; choosing a result calls
+ * onPick({symbol, name}).
+ */
+function attachSymbolSearch(inputId, listId, onPick) {
+  const input = $(inputId);
+  const list = $(listId);
+  let results = [];
+  let active = -1;
+  let timer = null;
+  let seq = 0;
+
+  const close = () => {
+    list.hidden = true;
+    list.innerHTML = "";
+    input.setAttribute("aria-expanded", "false");
+    active = -1;
+  };
+
+  const message = (text) => {
+    results = [];
+    active = -1;
+    list.innerHTML = `<li class="msg">${esc(text)}</li>`;
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  };
+
+  const draw = () => {
+    if (!results.length) return;
+    list.innerHTML = results
+      .map(
+        (r, i) => `<li role="option" data-i="${i}" aria-selected="${i === active}">
+          <span class="combo-sym">${esc(r.symbol)}</span>
+          <span class="combo-name">${esc(r.name)}</span>
+          <span class="combo-meta">${esc(r.exchange)}${r.exchange && r.type ? " · " : ""}${esc(r.type)}</span>
+        </li>`
+      )
+      .join("");
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  };
+
+  const choose = (i) => {
+    const r = results[i];
+    if (!r) return;
+    close();
+    input.value = `${r.symbol} — ${r.name}`;
+    onPick(r);
+  };
+
+  async function run(q) {
+    const mine = ++seq;
+    message("Searching…");
+    try {
+      const res = await api(`/api/search?q=${encodeURIComponent(q)}&limit=10`);
+      if (mine !== seq) return; // a newer keystroke already superseded this one
+      results = res.results || [];
+      if (!results.length) {
+        message(res.error ? "Search unavailable — type the symbol directly." : `No matches for “${q}”.`);
+      } else {
+        active = 0;
+        draw();
+      }
+    } catch (e) {
+      if (mine === seq) message("Search unavailable — type the symbol directly.");
+    }
+  }
+
+  input.addEventListener("input", () => {
+    const q = input.value.trim();
+    clearTimeout(timer);
+    if (q.length < 2) {
+      close();
+      return;
+    }
+    timer = setTimeout(() => run(q), 300); // debounce so we search on pause, not per keystroke
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") return close();
+    if (!results.length) {
+      // Enter on a raw ticker with no list open: treat it as the symbol.
+      if (e.key === "Enter" && input.value.trim()) {
+        e.preventDefault();
+        clearTimeout(timer);
+        run(input.value.trim());
+      }
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
+      draw();
+      list.querySelector(`[data-i="${active}"]`)?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      choose(active);
+    }
+  });
+
+  list.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("li[data-i]");
+    if (li) {
+      e.preventDefault();
+      choose(+li.dataset.i);
+    }
+  });
+
+  input.addEventListener("blur", () => setTimeout(close, 150));
+  return { close, clear: () => { input.value = ""; close(); } };
+}
+
+const addSearch = attachSymbolSearch("a_search", "a_results", async (r) => {
+  $("a_symbol").value = r.symbol;
+  $("a_stock_name").value = r.name;
+  $("lookupHint").textContent = `${r.symbol} — ${r.name}. Getting the price…`;
+  priceTouchedByHand = false;      // a new stock: our fill is welcome again
+  await fillPrice(r.symbol);
+});
+
+attachSymbolSearch("e_search", "e_results", async (r) => {
+  $("e_symbol").value = r.symbol;
+  $("e_stock_name").value = r.name;
+  editPriceTouched = false;        // a different stock: refill the price to match
+  await editFillHistoricalPrice();
+});
+
+/** Look up the current price for a symbol, and note what it is trading at now. */
+async function fillPrice(sym) {
+  try {
+    const r = await api(`/api/lookup/${encodeURIComponent(sym)}`);
+    if (r.stock_name && !$("a_stock_name").value) $("a_stock_name").value = r.stock_name;
+    if (r.price != null) {
+      $("lookupHint").textContent = `${r.stock_name || sym} — trading at ${usd(r.price)} right now.`;
+    } else {
+      $("lookupHint").textContent = `No price found for ${sym}. Double-check the symbol.`;
+    }
+  } catch (e) {
+    $("lookupHint").textContent = "Could not reach Yahoo Finance — you can still enter the price yourself.";
+  }
+  // The price box should reflect the PURCHASE date, not today.
+  fillHistoricalPrice();
+}
+
+/* ------------------------------- the price on the day you actually bought */
+
+// Once the price box has been typed in by hand, stop overwriting it.
+let priceTouchedByHand = false;
+let priceOnSeq = 0;
+
+$("a_price").addEventListener("input", () => { priceTouchedByHand = true; });
+
+/**
+ * Fill the purchase price with the stock's closing price on the purchase date.
+ * Weekends and holidays have no close, so the server falls back to the previous
+ * trading day and tells us which one it used.
+ */
+async function fillHistoricalPrice() {
+  const sym = $("a_symbol").value.trim().toUpperCase();
+  const day = $("a_purchase_date").value;
+  const hint = $("priceHint");
+  if (!sym || !day) return;
+  if (priceTouchedByHand && $("a_price").value) {
+    hint.textContent = "Using the price you typed.";
+    return;
+  }
+
+  const mine = ++priceOnSeq;
+  hint.textContent = `Looking up what ${sym} closed at on ${prettyDate(day)}…`;
+  try {
+    const r = await api(`/api/price-on?symbol=${encodeURIComponent(sym)}&date=${encodeURIComponent(day)}`);
+    if (mine !== priceOnSeq) return;      // a newer date/symbol already superseded this
+    if (r.price == null) {
+      hint.textContent = r.error || `No closing price found for ${sym} on ${prettyDate(day)}.`;
+      return;
+    }
+    $("a_price").value = r.price.toFixed(2);
+    priceTouchedByHand = false;           // this was filled by us, not typed
+    addReadout();
+    hint.textContent = r.exact
+      ? `${sym} closed at ${usd(r.price)} on ${prettyDate(r.used_date)}. Change it if you paid something else.`
+      : `${r.note} ${sym} closed at ${usd(r.price)} that day.`;
+  } catch (e) {
+    if (mine === priceOnSeq) hint.textContent = "Could not reach Yahoo Finance — type the price yourself.";
+  }
+}
+
+// Changing either the symbol or the date re-fetches the price for that day.
+$("a_purchase_date").addEventListener("change", fillHistoricalPrice);
+$("a_symbol").addEventListener("change", () => {
+  const sym = $("a_symbol").value.trim().toUpperCase();
+  if (sym) fillPrice(sym);
+});
+
+$("addForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    symbol: f.symbol.value.trim().toUpperCase(),
+    stock_name: f.stock_name.value.trim(),
+    broker: f.broker.value.trim(),
+    acct_last4: f.acct_last4.value.trim(),
+    purchase_date: f.purchase_date.value,
+    shares: parseFloat(f.shares.value),
+    price: parseFloat(f.price.value),
+    fee: parseFloat(f.fee.value) || 0,
+    notes: f.notes.value.trim(),
+  };
+  try {
+    await api("/api/lots", { method: "POST", body: JSON.stringify(body) });
+    const keepBroker = body.broker,
+      keepAcct = body.acct_last4;
+    f.reset();
+    addSearch.clear();
+    f.broker.value = keepBroker;
+    f.acct_last4.value = keepAcct;
+    f.purchase_date.value = todayISO();
+    $("lookupHint").textContent = "Type at least 2 letters, then click a result or press Enter.";
+    $("priceHint").textContent = "Filled in from the closing price on your purchase date.";
+    priceTouchedByHand = false;
+    $("a_search").focus();
+    addReadout();
+    toast(`Added ${body.shares} shares of ${body.symbol}`);
+    await load();
+    document.querySelector('.tab[data-tab="holdings"]').click();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("addForm").addEventListener("reset", () => setTimeout(addReadout, 0));
+
+/* ----------------------------------------------------------- sell dialog */
+
+let sellLot = null;
+
+function openSell(lot) {
+  sellLot = lot;
+  $("sellTitle").textContent = `Sell ${lot.symbol} — ${lot.stock_name}`;
+  $("s_sale_date").value = todayISO();
+  $("s_sale_date").min = lot.purchase_date;
+  $("s_shares").value = lot.shares_remaining;
+  $("s_shares").max = lot.shares_remaining;
+  $("s_price").value = lot.live_price != null ? lot.live_price.toFixed(2) : "";
+  $("s_fee").value = 0;
+  $("s_notes").value = "";
+  $("s_avail").textContent = `${num(lot.shares_remaining)} shares available (bought ${prettyDate(lot.purchase_date)} at ${usd(lot.price)})`;
+  sellReadout();
+  $("sellDlg").showModal();
+}
+
+function sellReadout() {
+  const lot = sellLot;
+  if (!lot) return;
+  const sh = parseFloat($("s_shares").value);
+  const pr = parseFloat($("s_price").value);
+  const fee = parseFloat($("s_fee").value) || 0;
+  const d = $("s_sale_date").value;
+  if (!(sh > 0) || !(pr >= 0) || !d) {
+    $("sellReadout").textContent = "Fill in the date, shares and sale price to preview this sale.";
+    return;
+  }
+  const proceeds = sh * pr - fee;
+  const basis = lot.cost_per_share * sh;
+  const gain = proceeds - basis;
+  const days = Math.round((new Date(d + "T00:00") - new Date(lot.purchase_date + "T00:00")) / 86400000);
+  const term = days > 365 ? "Long Term" : "Short Term";
+  const left = lot.shares_remaining - sh;
+  $("sellReadout").innerHTML =
+    `Total sale proceeds: <b>${usd(proceeds)}</b>` +
+    (fee ? ` &nbsp;(after ${usd(fee)} transaction cost)` : "") +
+    `<br>Cost basis of shares sold: <b>${usd(basis)}</b>` +
+    `<br>Gain / loss: <b class="${cls(gain)}">${usdSigned(gain)}</b>` +
+    `<br>Held ${days} day(s) → <span class="pill ${term === "Long Term" ? "pill-long" : "pill-short"}">${term}</span>` +
+    `<br>Shares remaining after this sale: <b>${num(Math.max(0, +left.toFixed(6)))}</b>` +
+    (left < -1e-9 ? ` <span class="neg">— more than you own!</span>` : "");
+}
+["s_shares", "s_price", "s_fee", "s_sale_date"].forEach((id) => $(id).addEventListener("input", sellReadout));
+
+$("sellForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    sale_date: $("s_sale_date").value,
+    shares_sold: parseFloat($("s_shares").value),
+    sale_price: parseFloat($("s_price").value),
+    sale_fee: parseFloat($("s_fee").value) || 0,
+    notes: $("s_notes").value.trim(),
+  };
+  try {
+    await api(`/api/lots/${sellLot.id}/sales`, { method: "POST", body: JSON.stringify(body) });
+    $("sellDlg").close();
+    toast(`Recorded sale of ${body.shares_sold} ${sellLot.symbol}`);
+    await load();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+/* ----------------------------------------------------------- edit dialog */
+
+let editLot = null;
+
+/* Editing a purchase changes everything downstream — the cost basis, the
+   unrealized gain, and the Short/Long Term verdict on sales already recorded
+   against it. Keep the whole dialog in step as the fields change, and show what
+   the change actually does before it is saved. */
+
+let editPriceTouched = false;
+let editPriceSeq = 0;
+
+/** Refill the purchase price from the close on whatever date/symbol is showing. */
+async function editFillHistoricalPrice() {
+  const sym = $("e_symbol").value.trim().toUpperCase();
+  const day = $("e_purchase_date").value;
+  const hint = $("e_priceHint");
+  if (!sym || !day) return;
+  if (editPriceTouched && $("e_price").value) {
+    hint.textContent = "Using the price you typed.";
+    editReadout();
+    return;
+  }
+
+  const mine = ++editPriceSeq;
+  hint.textContent = `Looking up ${sym} on ${prettyDate(day)}…`;
+  try {
+    const r = await api(`/api/price-on?symbol=${encodeURIComponent(sym)}&date=${encodeURIComponent(day)}`);
+    if (mine !== editPriceSeq) return;
+    if (r.price == null) {
+      hint.textContent = r.error || `No closing price for ${sym} on ${prettyDate(day)}.`;
+      editReadout();
+      return;
+    }
+    $("e_price").value = r.price.toFixed(2);
+    editPriceTouched = false;
+    hint.textContent = r.exact
+      ? `${sym} closed at ${usd(r.price)} on ${prettyDate(r.used_date)}.`
+      : r.note;
+    editReadout();
+  } catch (e) {
+    if (mine === editPriceSeq) hint.textContent = "Could not reach Yahoo Finance — type the price yourself.";
+  }
+}
+
+/** Show what this edit does to the cost, the gain, and every recorded sale. */
+function editReadout() {
+  const box = $("editReadout");
+  if (!editLot) return;
+  const shares = parseFloat($("e_shares").value);
+  const price = parseFloat($("e_price").value);
+  const fee = parseFloat($("e_fee").value) || 0;
+  const buyDate = $("e_purchase_date").value;
+  if (!(shares > 0) || !(price >= 0) || !buyDate) {
+    box.textContent = "Fill in the date, shares and price to see what changes.";
+    return;
+  }
+
+  const totalCost = shares * price + fee;
+  const perShare = totalCost / shares;
+  const sold = editLot.sales.reduce((a, s) => a + s.shares_sold, 0);
+  const remaining = shares - sold;
+
+  const parts = [
+    `${num(shares)} shares × ${usd(price)}${fee ? ` + ${usd(fee)} cost` : ""} = ` +
+    `<b>${usd(totalCost)}</b> &nbsp;·&nbsp; ${usd(perShare)} per share`,
+  ];
+
+  if (remaining < -1e-9) {
+    parts.push(`<b class="neg">Only ${num(shares)} shares, but ${num(sold)} are already sold.</b>`);
+  } else {
+    if (sold > 0) parts.push(`${num(sold)} sold, <b>${num(+remaining.toFixed(6))}</b> would remain`);
+    // Unrealized gain on what is still held, at the live price.
+    if (editLot.live_price != null && remaining > 1e-9) {
+      const unreal = editLot.live_price * remaining - perShare * remaining;
+      parts.push(`At today's ${usd(editLot.live_price)}, the ${num(+remaining.toFixed(6))} shares held ` +
+        `would show <b class="${cls(unreal)}">${usdSigned(unreal)}</b>`);
+    }
+  }
+
+  // Every recorded sale is re-costed and re-classified against the new date.
+  for (const s of editLot.sales) {
+    const basis = perShare * s.shares_sold;
+    const gain = s.proceeds - basis;
+    const days = Math.round(
+      (new Date(s.sale_date + "T00:00") - new Date(buyDate + "T00:00")) / 86400000);
+    const term = days > 365 ? "Long Term" : "Short Term";
+    const changed = term !== s.term;
+    parts.push(
+      `Sale of ${num(s.shares_sold)} on ${prettyDate(s.sale_date)}: ` +
+      `<b class="${cls(gain)}">${usdSigned(gain)}</b> · ` +
+      `<span class="pill ${term === "Long Term" ? "pill-long" : "pill-short"}">${term}</span>` +
+      (changed ? ` <b class="neg">(was ${esc(s.term)})</b>` : "") +
+      (days < 0 ? ` <b class="neg">— sale would be before the purchase!</b>` : ""));
+  }
+
+  const heldDays = Math.round((new Date() - new Date(buyDate + "T00:00")) / 86400000);
+  if (remaining > 1e-9) {
+    const t = heldDays > 365 ? "Long Term" : "Short Term";
+    parts.push(`Held ${heldDays} day(s) so far → sold today it would be ` +
+      `<span class="pill ${t === "Long Term" ? "pill-long" : "pill-short"}">${t}</span>`);
+  }
+
+  box.innerHTML = parts.join("<br>");
+}
+
+function openEdit(lot) {
+  editLot = lot;
+  // Start from the saved price (openEdit never re-fetches), but leave the flag
+  // clear so that changing the date or the stock DOES refill it. It only latches
+  // once the user types a price of their own.
+  editPriceTouched = false;
+  $("e_priceHint").innerHTML = "&nbsp;";
+  $("e_search").value = "";
+  $("e_results").hidden = true;
+  $("e_symbol").value = lot.symbol;
+  $("e_stock_name").value = lot.stock_name;
+  $("e_broker").value = lot.broker;
+  $("e_acct_last4").value = lot.acct_last4;
+  $("e_purchase_date").value = lot.purchase_date;
+  $("e_shares").value = lot.shares;
+  $("e_price").value = lot.price;
+  $("e_fee").value = lot.fee;
+  $("e_notes").value = lot.notes;
+  editReadout();
+  $("editDlg").showModal();
+}
+
+// Any field that feeds the maths re-runs the preview; changing the stock or the
+// date also re-fetches the closing price for that day.
+["e_shares", "e_fee"].forEach((id) => $(id).addEventListener("input", editReadout));
+$("e_price").addEventListener("input", () => { editPriceTouched = true; editReadout(); });
+$("e_purchase_date").addEventListener("change", editFillHistoricalPrice);
+$("e_symbol").addEventListener("change", () => {
+  editPriceTouched = false;     // a different stock: its old price is meaningless
+  editFillHistoricalPrice();
+});
+
+$("editForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    symbol: $("e_symbol").value.trim().toUpperCase(),
+    stock_name: $("e_stock_name").value.trim(),
+    broker: $("e_broker").value.trim(),
+    acct_last4: $("e_acct_last4").value.trim(),
+    purchase_date: $("e_purchase_date").value,
+    shares: parseFloat($("e_shares").value),
+    price: parseFloat($("e_price").value),
+    fee: parseFloat($("e_fee").value) || 0,
+    notes: $("e_notes").value.trim(),
+  };
+  try {
+    await api(`/api/lots/${editLot.id}`, { method: "PUT", body: JSON.stringify(body) });
+    $("editDlg").close();
+    toast("Purchase updated");
+    // Everything derived from this lot has to be recomputed, not just its row:
+    // totals, the scorecards, the Short/Long Term verdict on its sales, and the
+    // value-over-time chart. Dropping the cached history forces the chart to
+    // rebuild from the new purchase date.
+    CHART.data = null;
+    await load();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("editDelete").addEventListener("click", async () => {
+  const extra = editLot.sales.length ? ` and its ${editLot.sales.length} recorded sale(s)` : "";
+  if (!confirm(`Delete the ${editLot.symbol} purchase from ${prettyDate(editLot.purchase_date)}${extra}?\n\nThis cannot be undone.`))
+    return;
+  try {
+    await api(`/api/lots/${editLot.id}`, { method: "DELETE" });
+    $("editDlg").close();
+    toast("Purchase deleted");
+    await load();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+/* --------------------------------------------------- per-lot sales popup */
+
+function openLotSales(lot) {
+  $("salesDlgTitle").textContent = `${lot.symbol} — sales from the ${prettyDate(lot.purchase_date)} purchase`;
+  $("salesDlgBody").innerHTML = `<table><thead><tr>
+      <th class="no-sort ta-l">Sale Date</th><th class="no-sort">Shares</th><th class="no-sort">Price</th>
+      <th class="no-sort">Proceeds</th><th class="no-sort">Gain/Loss</th><th class="no-sort">Term</th>
+    </tr></thead><tbody>${lot.sales
+      .map(
+        (s) => `<tr>
+        <td class="ta-l">${prettyDate(s.sale_date)}</td>
+        <td>${num(s.shares_sold)}</td>
+        <td>${usd(s.sale_price)}</td>
+        <td>${usd(s.proceeds)}</td>
+        <td class="${cls(s.gain)}">${usdSigned(s.gain)}</td>
+        <td><span class="pill ${s.term === "Long Term" ? "pill-long" : "pill-short"}">${s.term}</span></td>
+      </tr>`
+      )
+      .join("")}</tbody></table>`;
+  $("salesDlg").showModal();
+}
+
+/* =========================================================================
+   Portfolio value over time
+   -------------------------------------------------------------------------
+   Emphasis form: the value line is the subject (one validated categorical
+   hue), the money-you-put-in line is context (de-emphasis gray, dashed).
+   Hand-drawn SVG so the page stays dependency-free.
+   ========================================================================= */
+
+const CHART = {
+  range: "1y",
+  data: null,
+  loading: false,
+  tableMode: false,
+  hover: null,
+  geom: null,
+  COLORS: { value: "#2a78d6", cost: "#6f6f6a" },
+};
+
+const SERIES = [
+  { key: "total", name: "Portfolio value", color: CHART.COLORS.value, dash: "" },
+  { key: "cost", name: "Money invested", color: CHART.COLORS.cost, dash: "5 4" },
+];
+
+/** Round a range up to human tick values (1, 2, 2.5, 5, 10 x 10^n). */
+function niceTicks(min, max, count = 5) {
+  if (!(max > min)) { max = min + 1; }
+  const raw = (max - min) / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  const out = [];
+  for (let v = lo; v <= hi + step / 2; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+
+const axisMoney = (v) =>
+  Math.abs(v) >= 1e6 ? `$${(v / 1e6).toFixed(v % 1e6 ? 1 : 0)}M`
+    : Math.abs(v) >= 1e3 ? `$${Math.round(v / 1e3)}k`
+      : `$${Math.round(v)}`;
+
+function axisDate(iso, span) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1];
+  if (span > 900) return `${mon} '${String(y).slice(2)}`;   // multi-year
+  if (span > 120) return `${mon} ${String(y).slice(2)}`;
+  return `${mon} ${d}`;
+}
+
+const longDate = (iso) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${d}, ${y}`;
+};
+
+let historySeq = 0;
+
+async function loadHistory(range = CHART.range) {
+  const mine = ++historySeq;
+  CHART.range = range;
+  CHART.loading = true;
+  $("chartWrap").classList.add("loading");     // hold the old frame, no skeleton flash
+  document.querySelectorAll(".range-btn").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.range === range)));
+  let result;
+  try {
+    result = await api(`/api/history?range=${encodeURIComponent(range)}`);
+  } catch (e) {
+    result = { points: [], error: e.message };
+  }
+  // Clicking 1Y then 5Y quickly must not let the slower 1Y response win.
+  if (mine !== historySeq) return;
+  CHART.data = result;
+  CHART.loading = false;
+  $("chartWrap").classList.remove("loading");
+  renderChart();
+}
+
+function renderChart() {
+  const d = CHART.data;
+  if (!d) return;
+  const pts = d.points || [];
+
+  if (!pts.length) {
+    renderLegend();
+    $("chartSvg").innerHTML =
+      `<div class="chart-empty"><p><strong>${d.error ? "Chart unavailable" : "Nothing to chart yet"}</strong></p>
+       <p>${esc(d.error || "Add a purchase and the value history will appear here.")}</p></div>`;
+    $("chartValue").textContent = "—";
+    $("chartSub").textContent = "";
+    $("chartNote").textContent = "";
+    $("chartTable").innerHTML = "";
+    return;
+  }
+
+  const s = d.summary;
+  $("chartValue").textContent = usd(s.end_value);
+  const up = s.change >= 0;
+  $("chartSub").innerHTML =
+    `<span class="${up ? "pos" : "neg"}">${usdSigned(s.change)} ${s.change_pct != null ? `(${pct(s.change_pct)})` : ""}</span>` +
+    ` since ${esc(longDate(s.start_date))}`;
+
+  drawChart(pts);          // decides whether the cost line earns its place
+  renderLegend();
+  renderChartTable(pts);
+
+  const missing = (d.missing_symbols || []).length;
+  $("chartNote").textContent =
+    "Value = what your holdings are worth at each day's closing price, plus cash received from sales — " +
+    "so selling a stock does not make the line drop. Prices are adjusted for splits and dividends." +
+    (CHART.showCost ? "" :
+      ` Money invested (${usd(pts[pts.length - 1].cost)}) is far below this window, so it is left off the` +
+      ` scale here — pick 1Y or All to see it. The table view still lists it.`) +
+    (missing ? ` (${missing} symbol${missing > 1 ? "s" : ""} had no price history and are excluded.)` : "");
+}
+
+function renderLegend() {
+  const ul = $("chartLegend");
+  ul.innerHTML = "";
+  // A legend lists what is actually drawn. One series needs no legend box.
+  const drawn = CHART.showCost === false ? SERIES.slice(0, 1) : SERIES;
+  if (drawn.length < 2) { ul.innerHTML = ""; return; }
+  for (const sr of drawn) {
+    const li = document.createElement("li");
+    const key = document.createElement("span");
+    key.className = "key";
+    key.style.borderTopColor = sr.color;
+    if (sr.dash) key.style.borderTopStyle = "dashed";
+    const label = document.createElement("span");
+    label.textContent = sr.name;          // untrusted-safe by construction
+    li.append(key, label);
+    ul.appendChild(li);
+  }
+}
+
+function drawChart(pts) {
+  const host = $("chartSvg");
+  const W = Math.max(320, host.clientWidth || $("chartWrap").clientWidth || 900);
+  const H = Math.min(420, Math.max(260, Math.round(W * 0.36)));
+
+  // One shared axis — never a second y-scale. But if stretching the axis down to
+  // a flat cost line squashes the value series into a sliver (a 1-month window
+  // where cost has not changed), the reference line costs more than it explains:
+  // drop it for that window and say so, rather than show a useless flat chart.
+  const vLo = Math.min(...pts.map((p) => p.total)), vHi = Math.max(...pts.map((p) => p.total));
+  const cLo = Math.min(...pts.map((p) => p.cost)), cHi = Math.max(...pts.map((p) => p.cost));
+  const bothSpan = Math.max(vHi, cHi) - Math.min(vLo, cLo);
+  const showCost = bothSpan > 0 ? (vHi - vLo) / bothSpan >= 0.30 : true;
+  CHART.showCost = showCost;
+
+  const lo = showCost ? Math.min(vLo, cLo) : vLo;
+  const hi = showCost ? Math.max(vHi, cHi) : vHi;
+  const ticks = niceTicks(lo, hi, 5);
+  const yMin = ticks[0], yMax = ticks[ticks.length - 1];
+
+  // The right margin has to actually fit the end labels, or they get clipped.
+  // Below ~520px there is no room for them at all — the legend, hero number and
+  // tooltip still carry both series, so drop them rather than crowd the plot.
+  const last = pts[pts.length - 1];
+  const endLabels = W >= 520;
+  const widest = showCost ? Math.max(usd(last.total).length, usd(last.cost).length)
+                          : usd(last.total).length;
+  const M = {
+    t: 16,
+    r: endLabels ? Math.round(widest * 7.3) + 16 : 18,
+    b: 34,
+    l: Math.max(...ticks.map((t) => axisMoney(t).length)) * 8 + 14,
+  };
+  const iw = W - M.l - M.r;
+  const ih = H - M.t - M.b;
+
+  const X = (i) => M.l + (pts.length === 1 ? iw / 2 : (i / (pts.length - 1)) * iw);
+  const Y = (v) => M.t + ih - ((v - yMin) / (yMax - yMin || 1)) * ih;
+
+  CHART.geom = { X, Y, W, H, M, iw, ih, pts };
+
+  const line = (key) => pts.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(p[key]).toFixed(1)}`).join("");
+  const area = `${line("total")}L${X(pts.length - 1).toFixed(1)},${Y(yMin).toFixed(1)}L${X(0).toFixed(1)},${Y(yMin).toFixed(1)}Z`;
+
+  const spanDays = Math.round(
+    (new Date(pts[pts.length - 1].date + "T00:00") - new Date(pts[0].date + "T00:00")) / 86400000);
+  const nX = Math.max(2, Math.min(6, Math.floor(iw / 110)));
+  const xIdx = Array.from({ length: nX }, (_, i) => Math.round((i / (nX - 1)) * (pts.length - 1)));
+
+  // Nudge the two end labels apart if the lines finish close together.
+  let yv = Y(last.total), yc = Y(last.cost);
+  if (Math.abs(yv - yc) < 15) { const m = (yv + yc) / 2; yv = m - 8; yc = m + 8; }
+
+  const svg = `
+<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" tabindex="0"
+     aria-label="Portfolio value over time. ${esc(longDate(pts[0].date))} to ${esc(longDate(last.date))}. Value ${esc(usd(last.total))}, money invested ${esc(usd(last.cost))}.">
+  <g class="grid" fill="none" stroke="var(--grid)" stroke-width="1">
+    ${ticks.map((t) => `<line x1="${M.l}" x2="${M.l + iw}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}"/>`).join("")}
+  </g>
+  <g class="y-axis" font-size="12" fill="var(--ink-soft)" text-anchor="end" style="font-variant-numeric:tabular-nums">
+    ${ticks.map((t) => `<text x="${M.l - 10}" y="${(Y(t) + 4).toFixed(1)}">${axisMoney(t)}</text>`).join("")}
+  </g>
+  <g class="x-axis" font-size="12" fill="var(--ink-soft)" text-anchor="middle">
+    ${xIdx.map((i, k) => {
+      // Pin the outer labels inward so they cannot bleed past the plot edges.
+      const anchor = k === 0 ? "start" : k === xIdx.length - 1 ? "end" : "middle";
+      return `<text x="${X(i).toFixed(1)}" y="${M.t + ih + 22}" text-anchor="${anchor}">${axisDate(pts[i].date, spanDays)}</text>`;
+    }).join("")}
+  </g>
+  <path d="${area}" fill="var(--series-value-soft)"/>
+  ${showCost ? `<path d="${line("cost")}" fill="none" stroke="var(--series-cost)" stroke-width="2"
+        stroke-dasharray="5 4" stroke-linejoin="round" stroke-linecap="round"/>` : ""}
+  <path d="${line("total")}" fill="none" stroke="var(--series-value)" stroke-width="2"
+        stroke-linejoin="round" stroke-linecap="round"/>
+  ${endLabels ? `<g class="end-labels" font-size="12" font-weight="700" style="font-variant-numeric:tabular-nums">
+    <text x="${M.l + iw + 8}" y="${(yv + 4).toFixed(1)}" fill="var(--series-value)">${usd(last.total)}</text>
+    ${showCost ? `<text x="${M.l + iw + 8}" y="${(yc + 4).toFixed(1)}" fill="var(--series-cost)">${usd(last.cost)}</text>` : ""}
+  </g>` : ""}
+  <g id="crosshair" style="display:none">
+    <line y1="${M.t}" y2="${M.t + ih}" stroke="var(--ink-soft)" stroke-width="1"/>
+    <circle r="5" fill="var(--series-value)" stroke="var(--mark-ring)" stroke-width="2"/>
+    <circle r="5" fill="var(--series-cost)" stroke="var(--mark-ring)" stroke-width="2"/>
+  </g>
+  <rect id="chartHit" x="${M.l}" y="${M.t}" width="${iw}" height="${ih}" fill="transparent" style="cursor:crosshair"/>
+</svg>`;
+
+  host.innerHTML = svg;
+  wireHover(host.querySelector("svg"));
+}
+
+function wireHover(svg) {
+  const hit = svg.querySelector("#chartHit");
+  const cross = svg.querySelector("#crosshair");
+  const tip = $("chartTip");
+  const { X, Y, M, ih, pts } = CHART.geom;
+
+  const show = (i) => {
+    const p = pts[i];
+    if (!p) return;
+    CHART.hover = i;
+    const x = X(i);
+    cross.style.display = "";
+    cross.querySelector("line").setAttribute("x1", x);
+    cross.querySelector("line").setAttribute("x2", x);
+    const [cv, cc] = cross.querySelectorAll("circle");
+    cv.setAttribute("cx", x); cv.setAttribute("cy", Y(p.total));
+    cc.setAttribute("cx", x); cc.setAttribute("cy", Y(p.cost));
+    cc.style.display = CHART.showCost === false ? "none" : "";
+
+    // Build with textContent — series/label text is never concatenated as HTML.
+    tip.innerHTML = "";
+    const head = document.createElement("div");
+    head.className = "tip-date";
+    head.textContent = longDate(p.date);
+    tip.appendChild(head);
+
+    const row = (name, val, color, dashed) => {
+      const r = document.createElement("div");
+      r.className = "tip-row";
+      const k = document.createElement("span");
+      k.className = "tip-key";
+      k.style.borderTopColor = color;
+      if (dashed) k.style.borderTopStyle = "dashed";
+      const n = document.createElement("span");
+      n.className = "tip-name";
+      n.textContent = name;
+      const v = document.createElement("span");
+      v.className = "tip-val";
+      v.textContent = val;
+      r.append(k, n, v);
+      tip.appendChild(r);
+    };
+    row("Portfolio value", usd(p.total), CHART.COLORS.value, false);
+    row("Money invested", usd(p.cost), CHART.COLORS.cost, true);
+
+    const sep = document.createElement("div");
+    sep.className = "tip-sep";
+    tip.appendChild(sep);
+
+    const g = document.createElement("div");
+    g.className = "tip-row";
+    const gn = document.createElement("span");
+    gn.className = "tip-name";
+    gn.textContent = "Gain / loss";
+    const gv = document.createElement("span");
+    gv.className = "tip-val " + (p.gain >= 0 ? "pos" : "neg");
+    gv.textContent = usdSigned(p.gain);
+    g.append(gn, gv);
+    tip.appendChild(g);
+
+    if (p.cash > 0) {
+      const c = document.createElement("div");
+      c.className = "tip-row";
+      const cn = document.createElement("span");
+      cn.className = "tip-name";
+      cn.textContent = "of which cash from sales";
+      const cvv = document.createElement("span");
+      cvv.className = "tip-val";
+      cvv.textContent = usd(p.cash);
+      c.append(cn, cvv);
+      tip.appendChild(c);
+    }
+
+    tip.hidden = false;
+    const wrap = $("chartWrap").getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    let left = x + 16;
+    if (left + tw > wrap.width) left = x - tw - 16;
+    tip.style.left = `${Math.max(0, left)}px`;
+    tip.style.top = `${Math.max(0, Math.min(Y(p.total) - 20, ih))}px`;
+  };
+
+  const hide = () => {
+    CHART.hover = null;
+    cross.style.display = "none";
+    tip.hidden = true;
+  };
+
+  // The crosshair finds the X: snap to the nearest point, never demand a hit on the line.
+  const nearest = (evt) => {
+    const box = svg.getBoundingClientRect();
+    const px = (evt.clientX - box.left) * (CHART.geom.W / box.width);
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const dd = Math.abs(X(i) - px);
+      if (dd < bestD) { bestD = dd; best = i; }
+    }
+    return best;
+  };
+
+  hit.addEventListener("pointermove", (e) => show(nearest(e)));
+  hit.addEventListener("pointerleave", hide);
+  svg.addEventListener("blur", hide);
+  // Same details on keyboard focus as on hover.
+  svg.addEventListener("focus", () => show(CHART.hover ?? pts.length - 1));
+  svg.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const cur = CHART.hover ?? pts.length - 1;
+    const next = e.key === "Home" ? 0 : e.key === "End" ? pts.length - 1
+      : Math.max(0, Math.min(pts.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1)));
+    show(next);
+  });
+}
+
+/** The table-view twin: every value the chart shows, reachable without hovering. */
+function renderChartTable(pts) {
+  const host = $("chartTable");
+  const step = Math.max(1, Math.ceil(pts.length / 40));
+  const rows = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+  host.innerHTML = `<div class="table-scroll"><table>
+    <caption class="ta-l muted" style="padding:8px 0; font-size:13px">
+      Portfolio value over time — ${rows.length} of ${pts.length} data points</caption>
+    <thead><tr>
+      <th class="no-sort ta-l">Date</th><th class="no-sort">Holdings</th>
+      <th class="no-sort">Cash from sales</th><th class="no-sort">Portfolio value</th>
+      <th class="no-sort">Money invested</th><th class="no-sort">Gain / loss</th>
+    </tr></thead><tbody>
+    ${rows.map((p) => `<tr>
+      <td class="ta-l">${prettyDate(p.date)}</td>
+      <td>${usd(p.holdings)}</td>
+      <td>${p.cash ? usd(p.cash) : "—"}</td>
+      <td><strong>${usd(p.total)}</strong></td>
+      <td>${usd(p.cost)}</td>
+      <td class="${cls(p.gain)}">${usdSigned(p.gain)}</td>
+    </tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+document.querySelectorAll(".range-btn").forEach((b) =>
+  b.addEventListener("click", () => loadHistory(b.dataset.range)));
+
+$("tableToggle").addEventListener("click", () => {
+  CHART.tableMode = !CHART.tableMode;
+  $("tableToggle").setAttribute("aria-pressed", String(CHART.tableMode));
+  $("tableToggle").textContent = CHART.tableMode ? "Show as chart" : "Show as table";
+  $("chartWrap").hidden = CHART.tableMode;
+  $("chartTable").hidden = !CHART.tableMode;
+});
+
+let chartResizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(chartResizeTimer);
+  chartResizeTimer = setTimeout(() => {
+    if (!$("tab-chart").hidden && CHART.data?.points?.length) drawChart(CHART.data.points);
+  }, 150);
+});
+
+/* =========================================================================
+   Save / load / clear the whole portfolio
+   ========================================================================= */
+
+/** Offer a one-click undo until it is used or dismissed. */
+function offerUndo(text, snapshot) {
+  if (!snapshot) return;
+  $("undoText").textContent = text;
+  $("undoBar").hidden = false;
+  $("undoBar").dataset.snapshot = snapshot;
+}
+
+$("undoDismiss").addEventListener("click", () => ($("undoBar").hidden = true));
+
+$("undoBtn").addEventListener("click", async () => {
+  const snap = $("undoBar").dataset.snapshot;
+  if (!snap) return;
+  $("undoBtn").disabled = true;
+  try {
+    const r = await api(`/api/snapshots/${encodeURIComponent(snap)}/restore`, { method: "POST" });
+    $("undoBar").hidden = true;
+    toast(`Restored ${r.restored.lots} purchase(s) and ${r.restored.sales} sale(s)`);
+    CHART.data = null;
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    $("undoBtn").disabled = false;
+  }
+});
+
+/* ------------------------------------------------------- save (download) */
+
+$("saveBtn").addEventListener("click", () => {
+  const n = DATA.lots.length;
+  if (!n) { toast("There is nothing to save yet.", true); return; }
+  // Content-Disposition on /api/backup makes the browser save the file.
+  const a = document.createElement("a");
+  a.href = url("/api/backup");
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast(`Saved ${n} purchase(s) and ${DATA.sales.length} sale(s) to your Downloads folder`);
+});
+
+/* ------------------------------------------------------------ load (file) */
+
+let pendingRestore = null;
+
+$("loadBtn").addEventListener("click", () => $("loadFile").click());
+
+$("loadFile").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";                 // let the same file be picked again later
+  if (!file) return;
+  let parsed;
+  try {
+    parsed = JSON.parse(await file.text());
+  } catch (_) {
+    toast("That file is not a valid backup file.", true);
+    return;
+  }
+  if (parsed?.format !== "grandpa-portfolio" || !Array.isArray(parsed.lots)) {
+    toast("That does not look like a Stock Portfolio backup file.", true);
+    return;
+  }
+  pendingRestore = parsed;
+  const c = parsed.counts || {};
+  const when = parsed.exported_at ? String(parsed.exported_at).slice(0, 10) : "an earlier date";
+  $("restoreSummary").textContent =
+    `${file.name} holds ${parsed.lots.length} purchase(s)` +
+    `${c.sales ? ` and ${c.sales} sale(s)` : ""}, saved on ${when}.`;
+  $("restoreMode").value = "replace";
+  $("restoreDlg").showModal();
+});
+
+$("restoreGo").addEventListener("click", async () => {
+  if (!pendingRestore) return;
+  const mode = $("restoreMode").value;
+  $("restoreGo").disabled = true;
+  try {
+    const r = await api("/api/restore", {
+      method: "POST",
+      body: JSON.stringify({ data: pendingRestore, mode }),
+    });
+    $("restoreDlg").close();
+    pendingRestore = null;
+    toast(`Loaded ${r.restored.lots} purchase(s) and ${r.restored.sales} sale(s)`);
+    if (r.previous?.lots) {
+      offerUndo(`Replaced ${r.previous.lots} purchase(s).`, r.snapshot);
+    }
+    CHART.data = null;
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    $("restoreGo").disabled = false;
+  }
+});
+
+/* ----------------------------------------------------------------- clear */
+
+$("clearBtn").addEventListener("click", () => {
+  const n = DATA.lots.length;
+  if (!n) { toast("The portfolio is already empty."); return; }
+  $("clearSummary").textContent =
+    `You are about to delete ${n} purchase(s) and ${DATA.sales.length} sale(s).`;
+  $("clearConfirm").checked = false;
+  $("clearGo").disabled = true;
+  $("clearDlg").showModal();
+});
+
+$("clearConfirm").addEventListener("change", (e) => {
+  $("clearGo").disabled = !e.target.checked;
+});
+
+$("clearGo").addEventListener("click", async () => {
+  $("clearGo").disabled = true;
+  try {
+    const r = await api("/api/clear", { method: "POST" });
+    $("clearDlg").close();
+    toast(`Deleted ${r.deleted.lots} purchase(s) and ${r.deleted.sales} sale(s)`);
+    offerUndo(`Deleted ${r.deleted.lots} purchase(s) and ${r.deleted.sales} sale(s).`, r.snapshot);
+    CHART.data = null;
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+    $("clearGo").disabled = false;
+  }
+});
+
+/* ------------------------------------------------------- event delegation */
+
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-sell],[data-edit],[data-sales],[data-delsale],[data-close]");
+  if (!t) return;
+  if (t.dataset.close !== undefined) {
+    t.closest("dialog").close();
+    return;
+  }
+  if (t.dataset.sell) openSell(DATA.lots.find((l) => l.id == t.dataset.sell));
+  if (t.dataset.edit) openEdit(DATA.lots.find((l) => l.id == t.dataset.edit));
+  if (t.dataset.sales) {
+    e.preventDefault();
+    openLotSales(DATA.lots.find((l) => l.id == t.dataset.sales));
+  }
+  if (t.dataset.delsale) {
+    const s = DATA.sales.find((x) => x.id == t.dataset.delsale);
+    if (!confirm(`Delete the sale of ${s.shares_sold} ${s.symbol} on ${prettyDate(s.sale_date)}?`)) return;
+    try {
+      await api(`/api/sales/${s.id}`, { method: "DELETE" });
+      toast("Sale deleted");
+      await load();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+});
+
+/* ---------------------------------------------------------------- wiring */
+
+// Theme first: applyTheme() touches CHART/SERIES, which are declared further
+// up with const, so this cannot run from beside the theme functions.
+applyTheme(storedTheme() || systemTheme());
+$("themeBtn").addEventListener("click", () => {
+  applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
+});
+
+// The Portfolio-file menu is a <details>: close it once something in it is
+// chosen, on Escape, and when the click lands anywhere else.
+{
+  const menu = $("fileMenu");
+  if (menu) {
+    menu.addEventListener("click", (e) => {
+      if (e.target.closest(".menu-pop button, .menu-pop .btn")) menu.open = false;
+    });
+    document.addEventListener("click", (e) => {
+      if (menu.open && !menu.contains(e.target)) menu.open = false;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && menu.open) menu.open = false;
+    });
+  }
+}
+
+$("refreshBtn").addEventListener("click", () => load(true));
+$("hFilter").addEventListener("input", renderHoldings);
+$("hShow").addEventListener("change", renderHoldings);
+$("sTerm").addEventListener("change", renderSales);
+$("sYear").addEventListener("change", renderSales);
+wireSort("holdingsTable", "holdings", renderHoldings);
+wireSort("salesTable", "sales", renderSales);
+
+$("a_purchase_date").value = todayISO();
+load();
+setInterval(() => load(), 60000); // keep prices fresh while the page is open

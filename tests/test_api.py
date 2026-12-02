@@ -1,0 +1,251 @@
+"""API contract: CRUD, validation, guard rails, exports, and static assets."""
+
+import csv
+import io
+import re
+
+import pytest
+
+from conftest import lot_of
+
+
+# ---------------------------------------------------------------- happy path
+
+
+def test_empty_portfolio_is_valid(client):
+    d = client.get("/api/portfolio").json()
+    assert d["lots"] == [] and d["sales"] == []
+    assert d["totals"]["lots"] == 0
+    assert d["totals"]["market_value"] == 0
+    assert d["as_of"]
+
+
+def test_create_read_update_delete_lot(client, buy):
+    lot = buy(symbol="AAPL", shares=10, price=100.0)
+
+    r = client.put(f"/api/lots/{lot}", json={
+        "symbol": "MSFT", "stock_name": "Microsoft", "broker": "Schwab IRA",
+        "acct_last4": "9988", "purchase_date": "2024-02-02",
+        "shares": 20, "price": 250.0, "fee": 1.0,
+    })
+    assert r.status_code == 200
+    l = lot_of(client, "MSFT")
+    assert (l["shares"], l["price"], l["broker"]) == (20, 250.0, "Schwab IRA")
+
+    assert client.delete(f"/api/lots/{lot}").status_code == 200
+    assert client.get("/api/portfolio").json()["lots"] == []
+
+
+def test_delete_lot_cascades_to_its_sales(client, buy, sell):
+    lot = buy(shares=10, price=100.0)
+    sell(lot, shares=5, price=120.0)
+    assert len(client.get("/api/portfolio").json()["sales"]) == 1
+    client.delete(f"/api/lots/{lot}")
+    d = client.get("/api/portfolio").json()
+    assert d["lots"] == [] and d["sales"] == []
+
+
+def test_delete_sale_restores_remaining_shares(client, buy, sell):
+    lot = buy(shares=100, price=100.0)
+    sale_id = sell(lot, shares=40, price=120.0).json()["id"]
+    assert lot_of(client)["shares_remaining"] == pytest.approx(60)
+    assert client.delete(f"/api/sales/{sale_id}").status_code == 200
+    l = lot_of(client)
+    assert l["shares_remaining"] == pytest.approx(100)
+    assert l["realized_gain"] == 0
+    assert l["is_closed"] is False
+
+
+def test_symbol_is_normalised_to_uppercase(client, buy):
+    buy(symbol="  aapl  ")
+    assert lot_of(client)["symbol"] == "AAPL"
+
+
+def test_stock_name_falls_back_to_symbol(client, buy):
+    buy(symbol="AAPL", name="")
+    assert lot_of(client)["stock_name"] == "AAPL"
+
+
+def test_account_number_is_reduced_to_last_four_digits(client, buy):
+    buy(acct_last4="X-999-4821")
+    assert lot_of(client)["acct_last4"] == "4821"
+
+
+# ------------------------------------------------------------- guard rails
+
+
+def test_cannot_oversell_a_lot(client, buy, sell):
+    lot = buy(shares=100, price=100.0)
+    r = sell(lot, shares=101, price=120.0)
+    assert r.status_code == 400
+    assert "100 shares remain" in r.json()["detail"]
+
+
+def test_cannot_oversell_across_two_sales(client, buy, sell):
+    lot = buy(shares=100, price=100.0)
+    assert sell(lot, shares=60, price=120.0).status_code == 200
+    r = sell(lot, shares=50, price=120.0)
+    assert r.status_code == 400
+    assert "40 shares remain" in r.json()["detail"]
+    assert lot_of(client)["shares_remaining"] == pytest.approx(40)
+
+
+def test_selling_exactly_the_remaining_shares_is_allowed(client, buy, sell):
+    lot = buy(shares=100, price=100.0)
+    sell(lot, shares=60, price=120.0)
+    assert sell(lot, shares=40, price=120.0).status_code == 200
+    assert lot_of(client)["shares_remaining"] == 0
+
+
+def test_sale_cannot_predate_purchase(client, buy, sell):
+    lot = buy(purchase_date="2024-01-02")
+    r = sell(lot, sale_date="2023-12-31", shares=1, price=1.0)
+    assert r.status_code == 400
+    assert "before the purchase date" in r.json()["detail"]
+
+
+def test_sale_on_the_purchase_date_is_allowed(client, buy, sell):
+    lot = buy(purchase_date="2024-01-02", shares=10, price=100.0)
+    assert sell(lot, sale_date="2024-01-02", shares=10, price=101.0).status_code == 200
+
+
+def test_cannot_edit_shares_below_what_is_already_sold(client, buy, sell):
+    lot = buy(shares=100, price=100.0)
+    sell(lot, shares=40, price=120.0)
+    r = client.put(f"/api/lots/{lot}", json={
+        "symbol": "AAPL", "purchase_date": "2024-01-02",
+        "shares": 10, "price": 100.0, "fee": 0,
+    })
+    assert r.status_code == 400
+    assert "40 shares sold" in r.json()["detail"]
+
+
+def test_editing_shares_down_to_exactly_sold_amount_is_allowed(client, buy, sell):
+    lot = buy(shares=100, price=100.0)
+    sell(lot, shares=40, price=120.0)
+    r = client.put(f"/api/lots/{lot}", json={
+        "symbol": "AAPL", "purchase_date": "2024-01-02",
+        "shares": 40, "price": 100.0, "fee": 0,
+    })
+    assert r.status_code == 200
+    assert lot_of(client)["shares_remaining"] == 0
+
+
+@pytest.mark.parametrize("payload,field", [
+    ({"symbol": "AAPL", "purchase_date": "2024-01-02", "shares": 0,    "price": 10}, "shares"),
+    ({"symbol": "AAPL", "purchase_date": "2024-01-02", "shares": -5,   "price": 10}, "shares"),
+    ({"symbol": "AAPL", "purchase_date": "2024-01-02", "shares": 5, "price": -10},   "price"),
+    ({"symbol": "AAPL", "purchase_date": "2024-01-02", "shares": 5, "price": 10, "fee": -1}, "fee"),
+    ({"symbol": "AAPL", "purchase_date": "01/02/2024", "shares": 5, "price": 10}, "purchase_date"),
+    ({"symbol": "AAPL", "purchase_date": "not-a-date", "shares": 5, "price": 10}, "purchase_date"),
+    ({"symbol": "",     "purchase_date": "2024-01-02", "shares": 5, "price": 10}, "symbol"),
+])
+def test_invalid_lot_payloads_are_rejected(client, payload, field):
+    r = client.post("/api/lots", json=payload)
+    assert r.status_code == 422
+    assert any(field in d["loc"] for d in r.json()["detail"])
+
+
+@pytest.mark.parametrize("payload", [
+    {"sale_date": "2024-06-01", "shares_sold": 0,  "sale_price": 10},
+    {"sale_date": "2024-06-01", "shares_sold": -1, "sale_price": 10},
+    {"sale_date": "2024-06-01", "shares_sold": 1,  "sale_price": -10},
+    {"sale_date": "06/01/2024", "shares_sold": 1,  "sale_price": 10},
+])
+def test_invalid_sale_payloads_are_rejected(client, buy, payload):
+    lot = buy()
+    assert client.post(f"/api/lots/{lot}/sales", json=payload).status_code == 422
+
+
+def test_missing_records_return_404(client):
+    assert client.delete("/api/lots/999").status_code == 404
+    assert client.delete("/api/sales/999").status_code == 404
+    assert client.post("/api/lots/999/sales", json={
+        "sale_date": "2024-06-01", "shares_sold": 1, "sale_price": 10}).status_code == 404
+    assert client.put("/api/lots/999", json={
+        "symbol": "AAPL", "purchase_date": "2024-01-02",
+        "shares": 1, "price": 1, "fee": 0}).status_code == 404
+
+
+def test_zero_price_purchase_is_allowed(client, buy):
+    """Gifted or inherited shares can legitimately have a $0 entry price."""
+    buy(shares=10, price=0.0)
+    assert lot_of(client)["total_cost"] == 0
+
+
+# ------------------------------------------------------------------ exports
+
+
+def _rows(text):
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def test_holdings_csv_has_every_requested_column(client, buy, sell):
+    lot = buy(symbol="AAPL", shares=100, price=100.0, fee=5.0)
+    sell(lot, shares=40, price=150.0)
+    r = client.get("/api/export.csv?what=holdings")
+    assert r.status_code == 200
+    assert "attachment" in r.headers["content-disposition"]
+    assert r.headers["content-type"].startswith("text/csv")
+
+    rows = _rows(r.text)
+    assert len(rows) == 1
+    row = rows[0]
+    for col in ["Stock Name", "Symbol", "Broker Account", "Purchase Date",
+                "Shares Purchased", "Purchase Price", "Transaction Cost",
+                "Real-Time Price", "Daily Closing Price", "Shares Sold",
+                "Shares Remaining", "Total Sale Proceeds", "Realized Gain/Loss",
+                "Short Term Gain/Loss", "Long Term Gain/Loss"]:
+        assert col in row, f"missing column {col}"
+    assert row["Symbol"] == "AAPL"
+    assert row["Broker Account"] == "Fidelity Joint Brokerage ...4821"
+    assert float(row["Shares Remaining"]) == 60
+
+
+def test_sales_csv_has_broker_and_term(client, buy, sell):
+    lot = buy(purchase_date="2020-01-02", shares=10, price=100.0)
+    sell(lot, sale_date="2024-01-02", shares=10, price=150.0)
+    rows = _rows(client.get("/api/export.csv?what=sales").text)
+    assert len(rows) == 1
+    assert rows[0]["Broker Account"] == "Fidelity Joint Brokerage ...4821"
+    assert rows[0]["Short/Long Term"] == "Long Term"
+    assert float(rows[0]["Total Sale Proceeds"]) == 1500.0
+
+
+def test_csv_export_on_empty_portfolio_returns_headers_only(client):
+    text = client.get("/api/export.csv?what=holdings").text
+    assert len(_rows(text)) == 0
+    assert "Symbol" in text.splitlines()[0]
+
+
+# ------------------------------------------------------------ static assets
+
+
+@pytest.mark.parametrize("path", ["/", "/static/index.html", "/static/app.js", "/static/styles.css"])
+def test_static_assets_are_served(client, path):
+    r = client.get(path)
+    assert r.status_code == 200
+    assert len(r.content) > 0
+
+
+def test_index_page_wires_up_the_javascript(client):
+    body = client.get("/").text
+    assert 'src="static/app.js"' in body and 'href="static/styles.css"' in body
+    assert "Stock Portfolio Manager" in body
+
+
+def test_front_end_urls_are_relative_so_the_app_survives_a_sub_path(client):
+    """The showcase serves this app at /portfolio-manager/app/ with the prefix
+    stripped by nginx. A rooted "/static/..." or "/api/..." would escape that
+    prefix and 404 against the showcase root, so the page must not contain one.
+    This is the whole reason the URLs look relative — see index.html."""
+    body = client.get("/").text
+    rooted = re.findall(r'(?:src|href)="(/(?:static|api)/[^"]*)"', body)
+    assert rooted == [], f"rooted asset/API URLs would break the sub-path mount: {rooted}"
+
+    js = client.get("/static/app.js").text
+    # Every request goes through url(), which strips the leading slash; a raw
+    # fetch("/api/...") or a.href = "/api/..." would bypass it.
+    assert 'fetch(url(path)' in js, "api() must route its path through url()"
+    bypass = re.findall(r'fetch\("/[^"]*"|\.href = "/api[^"]*"', js)
+    assert bypass == [], f"request paths bypassing url(): {bypass}"

@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Stock Portfolio Manager</title>
+
+<!-- Stamp the theme before the stylesheet paints, so a dark-mode viewer never
+     sees a white flash. app.js re-applies the same thing on load, which is what
+     runs under the DOM tests (they execute app.js, not inline page scripts). -->
+<script>
+(function () {
+  var t = null;
+  try { t = localStorage.getItem("gp-theme"); } catch (e) {}
+  if (t !== "light" && t !== "dark") {
+    var m = null;
+    try { m = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)"); } catch (e) {}
+    t = m && m.matches ? "dark" : "light";
+  }
+  document.documentElement.setAttribute("data-theme", t);
+})();
+</script>
+
+<!-- Asset and API URLs are RELATIVE, not rooted. Served standalone the page
+     sits at "/" and they resolve to /static/... ; behind the showcase proxy it
+     sits at /portfolio-manager/app/ and they resolve under that prefix, which
+     nginx then strips. One set of URLs, both mounts, no base-path plumbing in
+     the app. The cost is that the page must always be reached WITH its
+     trailing slash — nginx redirects /portfolio-manager/app to add it. -->
+<link rel="stylesheet" href="static/styles.css">
+<link rel="icon" type="image/svg+xml" href="static/favicon.svg">
+<link rel="apple-touch-icon" href="static/favicon.svg">
+</head>
+<body>
+
+<!-- ============================================================== app bar -->
+<header class="appbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 17.5 9 11l4 3.5L21 6"/>
+        <path d="M15.5 6H21v5.5"/>
+      </svg>
+    </span>
+    <h1>Stock Portfolio Manager</h1>
+  </div>
+
+  <div class="asof" id="asof">Loading…</div>
+
+  <div class="appbar-spacer"></div>
+
+  <div class="appbar-actions">
+    <button id="refreshBtn" class="btn-onbar" title="Get fresh prices from Yahoo Finance">
+      ↻ <span>Refresh Prices</span>
+    </button>
+
+    <span class="bar-divider" aria-hidden="true"></span>
+
+    <a class="icon-btn" data-social="github" href="https://github.com/nicholasbaillargeon-ux"
+       target="_blank" rel="noopener noreferrer" title="GitHub — nicholasbaillargeon-ux"
+       aria-label="GitHub profile (opens in a new tab)">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+    </a>
+
+    <a class="icon-btn" data-social="linkedin" href="https://www.linkedin.com/in/nick-baillargeon16"
+       target="_blank" rel="noopener noreferrer" title="LinkedIn — Nick Baillargeon"
+       aria-label="LinkedIn profile (opens in a new tab)">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
+    </a>
+
+    <button id="themeBtn" class="icon-btn" type="button" aria-pressed="false"
+            title="Switch to dark mode" aria-label="Switch to dark mode">
+      <svg class="i-moon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1Z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"/>
+        <path d="M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- ===================================================== scorecards -->
+  <div class="cards" id="cards"></div>
+
+  <!-- =========================================================== tabs -->
+  <nav class="tabs" role="tablist" aria-label="Portfolio sections">
+    <button class="tab" role="tab" data-tab="holdings" aria-selected="true" aria-controls="tab-holdings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+      Holdings <span class="tab-count" id="countHoldings"></span>
+    </button>
+    <button class="tab" role="tab" data-tab="chart" aria-selected="false" aria-controls="tab-chart">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.5 9 11l4 3.5L21 6"/><path d="M15.5 6H21v5.5"/></svg>
+      Value Over Time
+    </button>
+    <button class="tab" role="tab" data-tab="sales" aria-selected="false" aria-controls="tab-sales">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16l-1.4 12.2a2 2 0 0 1-2 1.8H7.4a2 2 0 0 1-2-1.8L4 7Z"/><path d="M9 7V5.5A3 3 0 0 1 15 5.5V7"/></svg>
+      Sales &amp; Taxes <span class="tab-count" id="countSales"></span>
+    </button>
+    <button class="tab" role="tab" data-tab="add" aria-selected="false" aria-controls="tab-add">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      Add a Purchase
+    </button>
+  </nav>
+
+  <!-- ========================================================== chart -->
+  <section class="panel" id="tab-chart" role="tabpanel" hidden>
+    <h2>
+      Portfolio Value Over Time
+      <span class="spacer"></span>
+      <span class="filters">
+        <span class="range-group" role="group" aria-label="Time range">
+          <button type="button" class="range-btn" data-range="1m">1M</button>
+          <button type="button" class="range-btn" data-range="6m">6M</button>
+          <button type="button" class="range-btn" data-range="1y" aria-pressed="true">1Y</button>
+          <button type="button" class="range-btn" data-range="5y">5Y</button>
+          <button type="button" class="range-btn" data-range="max">All</button>
+        </span>
+        <button type="button" id="tableToggle" class="btn-sm" aria-pressed="false">Show as table</button>
+      </span>
+    </h2>
+    <div class="panel-body">
+      <div class="chart-head">
+        <div>
+          <div class="chart-value" id="chartValue">—</div>
+          <div class="chart-sub" id="chartSub">Loading…</div>
+        </div>
+        <ul class="legend" id="chartLegend"></ul>
+      </div>
+
+      <div class="chart-wrap" id="chartWrap">
+        <div id="chartSvg"></div>
+        <div class="tip" id="chartTip" hidden></div>
+      </div>
+
+      <div id="chartTable" hidden></div>
+      <p class="chart-note" id="chartNote"></p>
+    </div>
+  </section>
+
+  <!-- ======================================================= holdings -->
+  <section class="panel" id="tab-holdings" role="tabpanel">
+    <h2>Every Stock Purchase</h2>
+
+    <!-- Filters left, exports right, and the destructive action fenced off in
+         its own menu rather than sitting beside a search box. -->
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <label class="search-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.4 15.4 4.1 4.1"/></svg>
+          <input type="search" id="hFilter" placeholder="Search stock or account…"
+                 aria-label="Search stock or account">
+        </label>
+        <select id="hShow" aria-label="Which positions to show">
+          <option value="all">Show all</option>
+          <option value="open">Open positions only</option>
+          <option value="closed">Fully sold only</option>
+        </select>
+      </div>
+
+      <div class="spacer"></div>
+
+      <div class="toolbar-group">
+        <a class="btn btn-sm btn-icon" href="api/export.csv?what=holdings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
+          CSV
+        </a>
+        <details class="menu" id="fileMenu">
+          <summary title="Save, load, or clear the whole portfolio">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16"/>
+            </svg>
+            Portfolio file
+          </summary>
+          <div class="menu-pop">
+            <div class="menu-hint">The whole portfolio, as one file.</div>
+            <button type="button" id="saveBtn"
+                    title="Download your whole portfolio as one backup file">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
+              Save Portfolio…
+            </button>
+            <button type="button" id="loadBtn"
+                    title="Load a portfolio back from a saved file">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V7"/><path d="m7 11 5-5 5 5"/><path d="M4 20h16"/></svg>
+              Load from a file…
+            </button>
+            <div class="menu-sep"></div>
+            <button type="button" class="btn-danger" id="clearBtn"
+                    title="Delete every purchase and sale">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"/><path d="M6 7l1 12.2A2 2 0 0 0 9 21h6a2 2 0 0 0 2-1.8L18 7"/></svg>
+              Clear All…
+            </button>
+            <input type="file" id="loadFile" accept="application/json,.json" hidden>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="table-scroll">
+      <table id="holdingsTable">
+        <thead>
+          <!-- Tier one: what the columns below are about. Two columns are both
+               headed "Gain/Loss" on purpose (the close-vs-buy pair the owner
+               asked for); the group label is what tells them apart. -->
+          <tr class="colgroups">
+            <th colspan="2" class="g-edge" scope="colgroup">Stock</th>
+            <th colspan="5" class="g-edge" scope="colgroup">The Purchase</th>
+            <th colspan="2" class="g-edge" scope="colgroup">Price Now</th>
+            <th colspan="2" class="g-edge" scope="colgroup">Close vs. Buy Price</th>
+            <th colspan="3" class="g-edge" scope="colgroup">Position Today</th>
+            <th colspan="3" class="g-edge" scope="colgroup">Gain / Loss</th>
+            <th colspan="1" scope="colgroup"><span class="sr-only">Actions</span></th>
+          </tr>
+          <tr>
+            <th data-sort="stock_name">Stock</th>
+            <th data-sort="account_label">Broker Account</th>
+            <th data-sort="purchase_date">Buy Date</th>
+            <th data-sort="shares">Shares<br>Bought</th>
+            <th data-sort="price">Buy<br>Price</th>
+            <th data-sort="fee">Trans.<br>Cost</th>
+            <th data-sort="total_cost">Total<br>Cost</th>
+            <th data-sort="live_price">Real-Time<br>Price</th>
+            <th data-sort="day_close">Daily<br>Close</th>
+            <th data-sort="close_vs_purchase_per_share">Gain/Loss</th>
+            <th data-sort="close_vs_purchase_total">Gain/Loss</th>
+            <th data-sort="shares_sold">Shares<br>Sold</th>
+            <th data-sort="shares_remaining">Shares<br>Left</th>
+            <th data-sort="market_value">Market<br>Value</th>
+            <th data-sort="unrealized_gain">Unrealized</th>
+            <th data-sort="realized_gain">Realized</th>
+            <th data-sort="term_if_sold_today">Term<br>Today</th>
+            <th class="no-sort">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="holdingsBody"></tbody>
+        <tfoot id="holdingsFoot"></tfoot>
+      </table>
+    </div>
+    <div class="empty" id="holdingsEmpty" hidden>
+      <div class="empty-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M3 17.5 9 11l4 3.5L21 6"/><path d="M15.5 6H21v5.5"/></svg>
+      </div>
+      <p><strong>No stocks yet.</strong></p>
+      <p>Click <em>Add a Purchase</em> above to enter your first stock.</p>
+    </div>
+  </section>
+
+  <!-- ========================================================== sales -->
+  <section class="panel" id="tab-sales" role="tabpanel" hidden>
+    <h2>Completed Sales</h2>
+
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <select id="sTerm" aria-label="Filter by tax term">
+          <option value="all">All sales</option>
+          <option value="Short Term">Short Term only</option>
+          <option value="Long Term">Long Term only</option>
+        </select>
+        <select id="sYear" aria-label="Filter by year"><option value="all">All years</option></select>
+      </div>
+      <div class="spacer"></div>
+      <div class="toolbar-group">
+        <a class="btn btn-sm btn-icon" href="api/export.csv?what=sales">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
+          CSV
+        </a>
+      </div>
+    </div>
+
+    <div class="table-scroll">
+      <table id="salesTable">
+        <thead>
+          <tr class="colgroups">
+            <th colspan="2" class="g-edge" scope="colgroup">Stock</th>
+            <th colspan="2" class="g-edge" scope="colgroup">The Purchase</th>
+            <th colspan="4" class="g-edge" scope="colgroup">The Sale</th>
+            <th colspan="5" class="g-edge" scope="colgroup">What It Came To</th>
+            <th colspan="1" scope="colgroup"><span class="sr-only">Actions</span></th>
+          </tr>
+          <tr>
+            <th data-sort="stock_name">Stock</th>
+            <th data-sort="account_label">Broker Account</th>
+            <th data-sort="purchase_date">Buy Date</th>
+            <th data-sort="purchase_price">Buy Price</th>
+            <th data-sort="sale_date">Sale Date</th>
+            <th data-sort="shares_sold">Shares Sold</th>
+            <th data-sort="sale_price">Sale Price</th>
+            <th data-sort="sale_fee">Trans. Cost</th>
+            <th data-sort="proceeds">Total Proceeds</th>
+            <th data-sort="cost_basis">Cost Basis</th>
+            <th data-sort="gain">Gain/Loss</th>
+            <th data-sort="days_held">Days Held</th>
+            <th data-sort="term">Short / Long Term</th>
+            <th class="no-sort"></th>
+          </tr>
+        </thead>
+        <tbody id="salesBody"></tbody>
+        <tfoot id="salesFoot"></tfoot>
+      </table>
+    </div>
+    <div class="empty" id="salesEmpty" hidden>
+      <div class="empty-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16l-1.4 12.2a2 2 0 0 1-2 1.8H7.4a2 2 0 0 1-2-1.8L4 7Z"/><path d="M9 7V5.5A3 3 0 0 1 15 5.5V7"/></svg>
+      </div>
+      <p><strong>No sales recorded yet.</strong></p>
+      <p>On the Holdings tab, click <em>Sell</em> next to a stock to record a sale.</p>
+    </div>
+  </section>
+
+  <!-- ============================================================ add -->
+  <section class="panel" id="tab-add" role="tabpanel" hidden>
+    <h2>Add a Stock Purchase</h2>
+    <div class="panel-body">
+      <p class="note">You don't need to know the ticker symbol. Start typing a company
+        name — like <strong>apple</strong> or <strong>coca cola</strong> — and pick it
+        from the list. The symbol, full name, and today's price fill in for you.</p>
+      <form id="addForm">
+        <div class="grid">
+          <div class="field span-all">
+            <label for="a_search">🔍 Search for a Stock *</label>
+            <div class="combo">
+              <input id="a_search" name="search" autocomplete="off" role="combobox"
+                     aria-expanded="false" aria-controls="a_results" aria-autocomplete="list"
+                     placeholder="Type a company name or ticker symbol…">
+              <ul id="a_results" class="combo-list" role="listbox" hidden></ul>
+            </div>
+            <span class="hint" id="lookupHint">Type at least 2 letters, then click a result or press Enter.</span>
+          </div>
+          <div class="field">
+            <label for="a_symbol">Stock Symbol *</label>
+            <input id="a_symbol" name="symbol" required placeholder="AAPL" autocomplete="off"
+                   style="text-transform:uppercase">
+            <span class="hint">Filled in by the search — or type it yourself.</span>
+          </div>
+          <div class="field">
+            <label for="a_stock_name">Stock Name</label>
+            <input id="a_stock_name" name="stock_name" placeholder="Apple Inc.">
+            <span class="hint">Filled in by the search.</span>
+          </div>
+          <div class="field">
+            <label for="a_broker">Broker / Trading Account</label>
+            <input id="a_broker" name="broker" list="brokerList" placeholder="Fidelity Joint Brokerage">
+            <datalist id="brokerList"></datalist>
+          </div>
+          <div class="field">
+            <label for="a_acct_last4">Account Last 4 Digits</label>
+            <input id="a_acct_last4" name="acct_last4" maxlength="4" inputmode="numeric" placeholder="4821">
+          </div>
+          <div class="field">
+            <label for="a_purchase_date">Purchase Date *</label>
+            <input id="a_purchase_date" name="purchase_date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="a_shares">Number of Shares Purchased *</label>
+            <input id="a_shares" name="shares" type="number" step="any" min="0.000001" required value="100" placeholder="100">
+          </div>
+          <div class="field">
+            <label for="a_price">Purchase Price per Share *</label>
+            <input id="a_price" name="price" type="number" step="any" min="0" required placeholder="150.25">
+            <span class="hint" id="priceHint">Filled in from the closing price on your purchase date.</span>
+          </div>
+          <div class="field">
+            <label for="a_fee">Transaction Cost ($)</label>
+            <input id="a_fee" name="fee" type="number" step="any" min="0" value="0" placeholder="0.00">
+            <span class="hint">Commission or fee. Added to your cost basis.</span>
+          </div>
+          <div class="field span-all">
+            <label for="a_notes">Notes</label>
+            <input id="a_notes" name="notes" placeholder="Optional">
+          </div>
+        </div>
+        <div class="readout" id="addReadout">Enter shares and price to see the total cost.</div>
+        <div class="form-actions">
+          <button type="submit" class="btn-primary">Save Purchase</button>
+          <button type="reset">Clear Form</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+</div>
+
+<!-- =============================================================== footer -->
+<footer class="site-foot">
+  <div>Stock Portfolio Manager · built by Nicholas Baillargeon</div>
+  <div class="foot-links">
+    <a href="https://github.com/nicholasbaillargeon-ux" target="_blank" rel="noopener noreferrer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+      GitHub
+    </a>
+    <a href="https://www.linkedin.com/in/nick-baillargeon16" target="_blank" rel="noopener noreferrer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
+      LinkedIn
+    </a>
+  </div>
+</footer>
+
+<!-- ============================================================ dialogs -->
+
+<dialog id="sellDlg">
+  <form method="dialog" id="sellForm">
+    <h3 id="sellTitle">Record a Sale</h3>
+    <div class="dlg-body">
+      <div class="grid">
+        <div class="field">
+          <label for="s_sale_date">Sale Date *</label>
+          <input id="s_sale_date" type="date" required>
+        </div>
+        <div class="field">
+          <label for="s_shares">Number of Shares Sold *</label>
+          <input id="s_shares" type="number" step="any" min="0.000001" required>
+          <span class="hint" id="s_avail"></span>
+        </div>
+        <div class="field">
+          <label for="s_price">Sale Price per Share *</label>
+          <input id="s_price" type="number" step="any" min="0" required>
+        </div>
+        <div class="field">
+          <label for="s_fee">Transaction Cost ($)</label>
+          <input id="s_fee" type="number" step="any" min="0" value="0">
+        </div>
+        <div class="field span-all">
+          <label for="s_notes">Notes</label>
+          <input id="s_notes" placeholder="Optional">
+        </div>
+      </div>
+      <div class="readout" id="sellReadout"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="btn-primary">Record Sale</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="editDlg">
+  <form method="dialog" id="editForm">
+    <h3>Edit Purchase</h3>
+    <div class="dlg-body">
+      <div class="grid">
+        <div class="field span-all">
+          <label for="e_search">🔍 Search for a different stock</label>
+          <div class="combo">
+            <input id="e_search" autocomplete="off" role="combobox" aria-expanded="false"
+                   aria-controls="e_results" aria-autocomplete="list"
+                   placeholder="Company name or ticker…">
+            <ul id="e_results" class="combo-list" role="listbox" hidden></ul>
+          </div>
+        </div>
+        <div class="field"><label for="e_symbol">Stock Symbol *</label>
+          <input id="e_symbol" required style="text-transform:uppercase"></div>
+        <div class="field"><label for="e_stock_name">Stock Name</label><input id="e_stock_name"></div>
+        <div class="field"><label for="e_broker">Broker / Trading Account</label>
+          <input id="e_broker" list="brokerList"></div>
+        <div class="field"><label for="e_acct_last4">Account Last 4</label>
+          <input id="e_acct_last4" maxlength="4"></div>
+        <div class="field"><label for="e_purchase_date">Purchase Date *</label>
+          <input id="e_purchase_date" type="date" required></div>
+        <div class="field"><label for="e_shares">Shares Purchased *</label>
+          <input id="e_shares" type="number" step="any" min="0.000001" required></div>
+        <div class="field"><label for="e_price">Purchase Price *</label>
+          <input id="e_price" type="number" step="any" min="0" required>
+          <span class="hint" id="e_priceHint">&nbsp;</span></div>
+        <div class="field"><label for="e_fee">Transaction Cost ($)</label>
+          <input id="e_fee" type="number" step="any" min="0"></div>
+        <div class="field span-all"><label for="e_notes">Notes</label>
+          <input id="e_notes"></div>
+      </div>
+      <div class="readout" id="editReadout"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn-danger" id="editDelete">Delete This Purchase</button>
+      <span style="flex:1"></span>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="btn-primary">Save Changes</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="clearDlg">
+  <h3>🗑 Clear the whole portfolio?</h3>
+  <div class="dlg-body">
+    <p class="danger-box" id="clearSummary"></p>
+    <p>This deletes <strong>every purchase and every sale</strong> from the app.</p>
+    <p class="note" style="margin:0">
+      A copy is saved on the server automatically first, so this can be undone right
+      afterwards. To keep your own copy as well, click <strong>Cancel</strong> and use
+      <strong>Portfolio file → Save Portfolio</strong> first.
+    </p>
+    <label class="confirm-check">
+      <input type="checkbox" id="clearConfirm">
+      <span>Yes, I want to delete everything</span>
+    </label>
+  </div>
+  <div class="dlg-foot">
+    <button type="button" data-close>Cancel</button>
+    <button type="button" class="btn-danger" id="clearGo" disabled>Delete Everything</button>
+  </div>
+</dialog>
+
+<dialog id="restoreDlg">
+  <h3>📂 Load a saved portfolio</h3>
+  <div class="dlg-body">
+    <p id="restoreSummary"></p>
+    <div class="field">
+      <label for="restoreMode">What should happen to what is in the app now?</label>
+      <select id="restoreMode">
+        <option value="replace">Replace it with the file (recommended)</option>
+        <option value="merge">Keep it and add the file's stocks as well</option>
+      </select>
+    </div>
+    <p class="note" style="margin-top:14px">
+      A copy of the current portfolio is saved automatically before loading, so this
+      can be undone.
+    </p>
+  </div>
+  <div class="dlg-foot">
+    <button type="button" data-close>Cancel</button>
+    <button type="button" class="btn-primary" id="restoreGo">Load Portfolio</button>
+  </div>
+</dialog>
+
+<dialog id="salesDlg">
+  <h3 id="salesDlgTitle">Sales</h3>
+  <div class="dlg-body table-scroll" id="salesDlgBody"></div>
+  <div class="dlg-foot"><button type="button" data-close>Close</button></div>
+</dialog>
+
+<div id="undoBar" hidden>
+  <span id="undoText"></span>
+  <button type="button" id="undoBtn">↶ Undo</button>
+  <button type="button" id="undoDismiss" aria-label="Dismiss">✕</button>
+</div>
+
+<div id="toast"></div>
+
+<script src="static/app.js"></script>
+</body>
+</html>

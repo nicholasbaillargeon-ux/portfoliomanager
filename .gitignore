@@ -1,0 +1,10 @@
+portfolio.db
+portfolio.db-wal
+portfolio.db-shm
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/node_modules/
+tests/package-lock.json
+backups

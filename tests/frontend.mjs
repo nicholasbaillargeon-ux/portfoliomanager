@@ -1,0 +1,510 @@
+/**
+ * Front-end DOM tests: loads the real index.html + app.js into jsdom, points
+ * them at a running server, and drives the page the way a person would.
+ *
+ *   BASE=http://127.0.0.1:8102 node frontend.mjs
+ *
+ * Expects the server to already hold the seeded fixture data (see run_all.sh).
+ */
+
+import { JSDOM } from "jsdom";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.dirname(HERE);
+const BASE = process.env.BASE || "http://127.0.0.1:8102";
+
+let pass = 0, fail = 0;
+const failures = [];
+
+function check(name, cond, extra = "") {
+  if (cond) { pass++; console.log(`  PASS  ${name}`); }
+  else { fail++; failures.push(name); console.log(`  FAIL  ${name}${extra ? "  — " + extra : ""}`); }
+}
+
+const html = fs.readFileSync(path.join(ROOT, "static/index.html"), "utf8");
+const js = fs.readFileSync(path.join(ROOT, "static/app.js"), "utf8");
+
+const errors = [];
+const dom = new JSDOM(html, { url: BASE, runScripts: "outside-only", pretendToBeVisual: true });
+const w = dom.window;
+w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+w.HTMLDialogElement.prototype.close = function () { this.open = false; };
+w.HTMLElement.prototype.scrollIntoView = function () {};
+// jsdom does no layout: give elements a real box so the chart's pointer maths
+// (which converts clientX into a data index) behaves like a browser.
+w.Element.prototype.getBoundingClientRect = function () {
+  return { left: 0, top: 0, width: 900, height: 360, right: 900, bottom: 360, x: 0, y: 0 };
+};
+w.confirm = () => true;
+// The page's request paths are relative (see the note in index.html), so they
+// have to be resolved against the document URL the way a browser would —
+// string-concatenating BASE would give ".../8102api/portfolio".
+w.fetch = async (p, opts) => {
+  const r = await fetch(new URL(p, BASE + "/").href, opts);
+  return { ok: r.ok, status: r.status, json: () => r.json() };
+};
+w.onerror = (m) => errors.push("window.onerror: " + m);
+w.addEventListener("unhandledrejection", (e) => errors.push("unhandledrejection: " + e.reason));
+
+try { w.eval(js); } catch (e) { errors.push("eval threw: " + e.stack); }
+await new Promise((r) => setTimeout(r, 4000));
+
+const d = w.document;
+const $ = (id) => d.getElementById(id);
+const fire = (el, type) => el.dispatchEvent(new w.Event(type));
+const key = (el, k) => el.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+console.log("\n--- scorecards & tables ---");
+check("8 scorecards rendered", d.querySelectorAll("#cards .card").length === 8);
+check("Short & Long Term cards present",
+  $("cards").textContent.includes("Short Term Realized") && $("cards").textContent.includes("Long Term Realized"));
+
+const hRows = [...d.querySelectorAll("#holdingsBody tr")];
+check("holdings rows rendered", hRows.length === 2, `got ${hRows.length}`);
+const aapl = hRows.find((r) => r.textContent.includes("AAPL"));
+const msft = hRows.find((r) => r.textContent.includes("MSFT"));
+check("broker account shown with last 4", aapl?.textContent.includes("Fidelity Joint Brokerage ...1234"));
+check("long-term holding tagged Long Term", aapl?.textContent.includes("Long Term"));
+check("open lot has a Sell button", !!aapl?.querySelector("[data-sell]"));
+check("fully-sold lot marked Sold Out", msft?.textContent.includes("Sold Out"));
+check("fully-sold lot has no Sell button", !msft?.querySelector("[data-sell]"));
+check("holdings footer totals row", $("holdingsFoot").textContent.includes("row(s)"));
+{
+  const th = d.querySelector('#holdingsTable th[data-sort="close_vs_purchase_total"]');
+  check("close-vs-buy column is headed Gain/Loss, not Daily Gain/Loss",
+    th?.textContent.replace(/\s+/g, " ").trim() === "Gain/Loss", th?.textContent);
+  const thPs = d.querySelector('#holdingsTable th[data-sort="close_vs_purchase_per_share"]');
+  check("per-share twin is headed Gain/Loss too",
+    thPs?.textContent.replace(/\s+/g, " ").trim() === "Gain/Loss", thPs?.textContent);
+}
+check("sales rows rendered", d.querySelectorAll("#salesBody tr").length === 2);
+check("sales footer splits short/long", $("salesFoot").textContent.includes("Short") && $("salesFoot").textContent.includes("Long"));
+
+console.log("\n--- tabs, filters, sorting ---");
+d.querySelector('.tab[data-tab="sales"]').click();
+check("tab switching works", !$("tab-sales").hidden && $("tab-holdings").hidden);
+d.querySelector('.tab[data-tab="holdings"]').click();
+
+$("hShow").value = "open"; fire($("hShow"), "change");
+check("'open only' filter", d.querySelectorAll("#holdingsBody tr").length === 1);
+$("hFilter").value = "fidelity"; fire($("hFilter"), "input");
+check("search filter matches account name", d.querySelectorAll("#holdingsBody tr").length === 1);
+$("hFilter").value = "zzzz"; fire($("hFilter"), "input");
+check("search filter with no matches", d.querySelectorAll("#holdingsBody tr").length === 0);
+$("hFilter").value = ""; fire($("hFilter"), "input");
+$("hShow").value = "all"; fire($("hShow"), "change");
+
+d.querySelector('#holdingsTable th[data-sort="stock_name"]').click();
+const first = d.querySelector("#holdingsBody tr")?.textContent.trim().slice(0, 4);
+d.querySelector('#holdingsTable th[data-sort="stock_name"]').click();
+const flipped = d.querySelector("#holdingsBody tr")?.textContent.trim().slice(0, 4);
+check("column sort toggles direction", first !== flipped, `${first} then ${flipped}`);
+
+console.log("\n--- symbol search box ---");
+const box = $("a_search"), list = $("a_results");
+box.value = "a"; fire(box, "input");
+await sleep(500);
+check("1 letter does not open the dropdown", list.hidden);
+
+box.value = "coca cola"; fire(box, "input");
+await sleep(2500);
+const opts = [...list.querySelectorAll("li[data-i]")];
+check("typing a company name opens results", !list.hidden && opts.length > 0, `${opts.length} results`);
+check("results show symbol, name and exchange",
+  !!opts[0]?.querySelector(".combo-sym") && !!opts[0]?.querySelector(".combo-name") && !!opts[0]?.querySelector(".combo-meta"));
+check("Coca-Cola search puts KO first", opts[0]?.querySelector(".combo-sym")?.textContent === "KO",
+  opts[0]?.querySelector(".combo-sym")?.textContent);
+check("first result is preselected", opts[0]?.getAttribute("aria-selected") === "true");
+check("combobox reports expanded state", box.getAttribute("aria-expanded") === "true");
+
+key(box, "ArrowDown");
+check("arrow key moves the highlight",
+  list.querySelector('li[data-i="1"]')?.getAttribute("aria-selected") === "true");
+key(box, "ArrowUp");
+check("arrow key wraps back",
+  list.querySelector('li[data-i="0"]')?.getAttribute("aria-selected") === "true");
+
+key(box, "Enter");
+await sleep(5000);   // two round trips: symbol lookup, then that day's close
+check("Enter fills the symbol field", $("a_symbol").value === "KO", $("a_symbol").value);
+check("Enter fills the stock name", /coca-cola/i.test($("a_stock_name").value), $("a_stock_name").value);
+check("dropdown closes after choosing", list.hidden);
+check("picking a stock prefills today's price", parseFloat($("a_price").value) > 0, $("a_price").value);
+
+box.value = "zzqqxx nonexistent co"; fire(box, "input");
+await sleep(2500);
+check("no-match shows a message, not a crash",
+  !list.hidden && list.querySelector("li.msg") !== null && list.querySelectorAll("li[data-i]").length === 0);
+key(box, "Escape");
+check("Escape closes the dropdown", list.hidden);
+
+console.log("\n--- value over time chart ---");
+d.querySelector('.tab[data-tab="chart"]').click();
+await sleep(4000);
+const svg = d.querySelector("#chartSvg svg");
+check("chart renders an SVG", !!svg);
+if (svg) {
+  const vb = (svg.getAttribute("viewBox") || "").split(" ").map(Number);
+  const texts = [...svg.querySelectorAll("text")];
+  check("hero value shown", /\$/.test($("chartValue").textContent), $("chartValue").textContent);
+  check("legend names both series",
+    $("chartLegend").textContent.includes("Portfolio value") && $("chartLegend").textContent.includes("Money invested"));
+  check("value line is 2px", [...svg.querySelectorAll("path")].some((p) => p.getAttribute("stroke-width") === "2"));
+  check("cost line is dashed (secondary encoding, not color alone)",
+    [...svg.querySelectorAll("path")].some((p) => p.getAttribute("stroke-dasharray")));
+  check("gridlines are solid hairlines, not dashed",
+    svg.querySelectorAll(".grid line").length > 0 && ![...svg.querySelectorAll(".grid line")].some((l) => l.getAttribute("stroke-dasharray")));
+  check("axis ticks present", svg.querySelectorAll(".y-axis text").length >= 3 && svg.querySelectorAll(".x-axis text").length >= 2);
+  check("no label overflows the viewBox",
+    !texts.some((t) => +t.getAttribute("x") < 0 || +t.getAttribute("x") > vb[2] || +t.getAttribute("y") > vb[3] + 2));
+  check("svg is keyboard focusable with an aria-label",
+    svg.getAttribute("tabindex") === "0" && (svg.getAttribute("aria-label") || "").length > 30);
+
+  // Crosshair + tooltip
+  const hit = svg.querySelector("#chartHit");
+  hit.dispatchEvent(new w.MouseEvent("pointermove", { clientX: 400, clientY: 150, bubbles: true }));
+  const tip = $("chartTip");
+  check("hover shows a tooltip", !tip.hidden);
+  check("tooltip lists both series and the gain",
+    /Portfolio value/.test(tip.textContent) && /Money invested/.test(tip.textContent) && /Gain \/ loss/.test(tip.textContent));
+  check("crosshair appears on hover", svg.querySelector("#crosshair").style.display !== "none");
+  hit.dispatchEvent(new w.MouseEvent("pointerleave", { bubbles: true }));
+  check("tooltip hides on leave", tip.hidden);
+
+  // Keyboard parity
+  svg.dispatchEvent(new w.FocusEvent("focus"));
+  check("keyboard focus shows the same readout", !$("chartTip").hidden);
+  key(svg, "Home");
+  const atStart = $("chartTip").textContent;
+  key(svg, "End");
+  check("arrow/Home/End move the readout", atStart !== $("chartTip").textContent);
+
+  // Range filter
+  d.querySelector('.range-btn[data-range="max"]').click();
+  await sleep(3000);
+  check("range button becomes pressed",
+    d.querySelector('.range-btn[data-range="max"]').getAttribute("aria-pressed") === "true" &&
+    d.querySelector('.range-btn[data-range="1y"]').getAttribute("aria-pressed") === "false");
+  const maxLabels = [...d.querySelectorAll("#chartSvg .x-axis text")].map((t) => t.textContent).join(",");
+  d.querySelector('.range-btn[data-range="1m"]').click();
+  await sleep(3000);
+  const monthLabels = [...d.querySelectorAll("#chartSvg .x-axis text")].map((t) => t.textContent).join(",");
+  check("switching range redraws the axis", maxLabels !== monthLabels, `${maxLabels} vs ${monthLabels}`);
+  check("1M drops the flat cost line rather than squashing the value line",
+    ![...d.querySelectorAll("#chartSvg path")].some((p) => p.getAttribute("stroke-dasharray")));
+  d.querySelector('.range-btn[data-range="1y"]').click();
+  await sleep(3000);
+
+  // Table view twin
+  $("tableToggle").click();
+  check("table view toggles on", !$("chartTable").hidden && $("chartWrap").hidden);
+  check("table has a row per point and lists every value",
+    d.querySelectorAll("#chartTable tbody tr").length > 3 &&
+    /Portfolio value/.test($("chartTable").textContent) &&
+    /Money invested/.test($("chartTable").textContent));
+  $("tableToggle").click();
+  check("table view toggles back off", $("chartTable").hidden && !$("chartWrap").hidden);
+}
+d.querySelector('.tab[data-tab="holdings"]').click();
+
+console.log("\n--- purchase price from the purchase date ---");
+d.querySelector('.tab[data-tab="add"]').click();
+
+// Regression: the date default must be the LOCAL day. toISOString() yields the
+// UTC date, which after ~8pm US Eastern is already tomorrow — that defaulted the
+// form to a future date and made the price lookup refuse it.
+{
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const localToday = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const utcToday = now.toISOString().slice(0, 10);
+  check("purchase date defaults to the local day, not UTC",
+    $("a_purchase_date").value === localToday,
+    `field=${$("a_purchase_date").value} local=${localToday} utc=${utcToday}`);
+  if (localToday !== utcToday) console.log(`        (local and UTC differ right now — a real check)`);
+}
+check("shares purchased defaults to 100", $("a_shares").value === "100", $("a_shares").value);
+$("a_symbol").value = "AAPL";
+$("a_purchase_date").value = "2025-10-05";          // a Sunday — no close exists
+fire($("a_purchase_date"), "change");
+await sleep(4000);
+check("price auto-fills from the purchase date", parseFloat($("a_price").value) > 0, $("a_price").value);
+check("weekend purchase explains the fallback",
+  /market was closed/i.test($("priceHint").textContent), $("priceHint").textContent);
+check("fallback names the trading day used",
+  /Oct 3, 2025|10\/03\/2025/.test($("priceHint").textContent), $("priceHint").textContent);
+const sundayPrice = $("a_price").value;
+
+$("a_purchase_date").value = "2025-10-06";          // the Monday: a real trading day
+fire($("a_purchase_date"), "change");
+await sleep(4000);
+check("changing the date re-fetches the price", $("a_price").value !== sundayPrice,
+  `${sundayPrice} -> ${$("a_price").value}`);
+check("a trading day needs no fallback note",
+  /closed at/.test($("priceHint").textContent) && !/market was closed/i.test($("priceHint").textContent),
+  $("priceHint").textContent);
+
+// A hand-typed price must not be silently overwritten.
+$("a_price").value = "123.45";
+fire($("a_price"), "input");
+$("a_purchase_date").value = "2025-10-07";
+fire($("a_purchase_date"), "change");
+await sleep(3000);
+check("a hand-typed price is never overwritten", $("a_price").value === "123.45", $("a_price").value);
+check("hint says it is using your price", /price you typed/i.test($("priceHint").textContent));
+
+console.log("\n--- add form ---");
+$("a_shares").value = "10"; fire($("a_shares"), "input");
+$("a_price").value = "100"; fire($("a_price"), "input");
+$("a_fee").value = "5"; fire($("a_fee"), "input");
+const readout = $("addReadout").textContent;
+check("add form previews total cost", readout.includes("$1,005.00"), readout.replace(/\s+/g, " "));
+check("add form previews cost per share", readout.includes("$100.50"));
+
+console.log("\n--- sell dialog ---");
+d.querySelector('#holdingsBody [data-sell]').click();
+check("sell dialog opens", $("sellDlg").open);
+$("s_shares").value = "10"; fire($("s_shares"), "input");
+$("s_price").value = "400"; fire($("s_price"), "input");
+const sro = $("sellReadout").textContent;
+check("sell previews proceeds", sro.includes("$4,000.00"), sro.replace(/\s+/g, " ").slice(0, 120));
+check("sell previews the tax term", /Long Term|Short Term/.test(sro));
+check("sell previews shares remaining", sro.includes("Shares remaining"));
+$("s_shares").value = "99999"; fire($("s_shares"), "input");
+check("sell warns when overselling", $("sellReadout").textContent.includes("more than you own"));
+$("sellDlg").close();
+
+console.log("\n--- save / load / clear ---");
+check("Save Portfolio button present", !!$("saveBtn"));
+check("Load button present", !!$("loadBtn"));
+check("Clear All button present", !!$("clearBtn"));
+
+// Clear All must be gated behind an explicit confirmation.
+$("clearBtn").click();
+check("Clear All opens a confirmation dialog", $("clearDlg").open);
+check("dialog states exactly what will be deleted",
+  /\d+ purchase\(s\) and \d+ sale\(s\)/.test($("clearSummary").textContent), $("clearSummary").textContent);
+check("delete button starts disabled", $("clearGo").disabled);
+check("dialog mentions the automatic safety copy", /saved on the server automatically/i.test($("clearDlg").textContent));
+$("clearConfirm").checked = true;
+fire($("clearConfirm"), "change");
+check("ticking the box enables the delete button", !$("clearGo").disabled);
+$("clearDlg").close();
+
+// The save link must point at the backup endpoint.
+let clickedHref = null;
+const realClick = w.HTMLAnchorElement.prototype.click;
+w.HTMLAnchorElement.prototype.click = function () { clickedHref = this.getAttribute("href"); };
+$("saveBtn").click();
+w.HTMLAnchorElement.prototype.click = realClick;
+check("Save triggers a download of api/backup", clickedHref === "api/backup", String(clickedHref));
+
+// A junk file must be rejected before the restore dialog ever opens.
+const fileInput = $("loadFile");
+const fakeFile = (name, text) => ({ name, text: async () => text });
+Object.defineProperty(fileInput, "files", { value: [fakeFile("junk.json", "not json at all")], configurable: true });
+fire(fileInput, "change");
+await sleep(400);
+check("a non-JSON file is rejected", $("toast").className.includes("err") && !$("restoreDlg").open);
+
+Object.defineProperty(fileInput, "files", {
+  value: [fakeFile("other.json", JSON.stringify({ format: "something-else", lots: [] }))], configurable: true });
+fire(fileInput, "change");
+await sleep(400);
+check("a foreign JSON file is rejected", !$("restoreDlg").open);
+
+// A real backup opens the restore dialog with a summary.
+const realBackup = JSON.stringify({
+  format: "grandpa-portfolio", version: 1, exported_at: "2026-08-01T10:00:00",
+  counts: { lots: 2, sales: 1 },
+  lots: [{ symbol: "AAPL", purchase_date: "2023-01-02", shares: 10, price: 100, fee: 0, sales: [] },
+         { symbol: "KO", purchase_date: "2023-01-02", shares: 5, price: 50, fee: 0, sales: [] }],
+});
+Object.defineProperty(fileInput, "files", { value: [fakeFile("portfolio-backup.json", realBackup)], configurable: true });
+fire(fileInput, "change");
+await sleep(400);
+check("a valid backup opens the load dialog", $("restoreDlg").open);
+check("load dialog summarises the file",
+  /2 purchase\(s\)/.test($("restoreSummary").textContent), $("restoreSummary").textContent);
+check("load offers replace and merge", $("restoreMode").options.length === 2 && $("restoreMode").value === "replace");
+$("restoreDlg").close();
+
+check("undo bar starts hidden", $("undoBar").hidden);
+
+console.log("\n--- edit dialog: everything updates together ---");
+// Pick the AAPL lot (bought 2023, one sale in 2026 -> currently Long Term).
+const aaplRow = [...d.querySelectorAll("#holdingsBody tr")].find((r) => r.textContent.includes("AAPL"));
+aaplRow.querySelector("[data-edit]").click();
+check("edit dialog prefills the lot", $("editDlg").open && $("e_symbol").value === "AAPL",
+  `symbol=${$("e_symbol").value} shares=${$("e_shares").value}`);
+check("edit dialog has its own search box", !!$("e_search") && $("e_search").value === "");
+check("readout shows the current cost on open",
+  /per share/.test($("editReadout").textContent), $("editReadout").textContent.slice(0, 80));
+check("readout re-costs the existing sale",
+  /Sale of .* on /.test($("editReadout").textContent));
+check("readout shows the sale's current term",
+  /Long Term/.test($("editReadout").textContent));
+
+// Changing shares must immediately re-do the arithmetic.
+$("e_shares").value = "200"; fire($("e_shares"), "input");
+check("changing shares updates the cost preview",
+  /200 shares/.test($("editReadout").textContent), $("editReadout").textContent.slice(0, 70));
+$("e_shares").value = "100"; fire($("e_shares"), "input");
+
+// Changing the purchase date must refetch that day's price AND re-classify the sale.
+const priceBefore = $("e_price").value;
+$("e_purchase_date").value = "2026-03-02";     // recent -> the 2026 sale becomes Short Term
+fire($("e_purchase_date"), "change");
+await sleep(4500);
+check("changing the date refetches that day's closing price",
+  $("e_price").value !== priceBefore && parseFloat($("e_price").value) > 0,
+  `${priceBefore} -> ${$("e_price").value}`);
+check("price hint names the date used",
+  /closed at|market was closed/i.test($("e_priceHint").textContent), $("e_priceHint").textContent);
+check("readout flags that the sale's tax term would change",
+  /Short Term/.test($("editReadout").textContent) && /\(was Long Term\)/.test($("editReadout").textContent),
+  $("editReadout").textContent.replace(/\s+/g, " ").slice(-140));
+
+// A hand-typed price still wins.
+$("e_price").value = "99.99"; fire($("e_price"), "input");
+$("e_purchase_date").value = "2026-03-03"; fire($("e_purchase_date"), "change");
+await sleep(2500);
+check("a hand-typed price is not overwritten in the edit dialog", $("e_price").value === "99.99",
+  $("e_price").value);
+$("editDlg").close();
+
+console.log("\n--- layout: navigation and hierarchy ---");
+{
+  // Two headline tiles lead; the eight-tile contract is unchanged.
+  const tiles = [...d.querySelectorAll("#cards .card")];
+  check("headline tiles are rendered double-width", d.querySelectorAll("#cards .card-hero").length === 2);
+  check("Market Value leads the scorecards", /Market Value/.test(tiles[0]?.textContent));
+  check("Total Gain / Loss is lifted to second",
+    /Total Gain \/ Loss/.test(tiles[1]?.textContent), tiles[1]?.textContent.trim().slice(0, 40));
+  check("gain tiles carry a status rail",
+    tiles.some((t) => t.classList.contains("is-pos") || t.classList.contains("is-neg")));
+
+  // Tab counts let you size a section before opening it.
+  check("holdings tab shows its row count", $("countHoldings").textContent === "2", $("countHoldings").textContent);
+  check("sales tab shows its row count", $("countSales").textContent === "2", $("countSales").textContent);
+
+  // Eighteen columns are only readable because they are grouped, and the two
+  // identically-headed Gain/Loss columns are told apart by the group label.
+  const groups = [...d.querySelectorAll("#holdingsTable tr.colgroups th")];
+  check("holdings columns are grouped", groups.length === 7, `got ${groups.length}`);
+  check("group colspans cover every column",
+    groups.reduce((a, th) => a + Number(th.getAttribute("colspan")), 0) ===
+      d.querySelectorAll("#holdingsTable thead tr:not(.colgroups) th").length);
+  check("the duplicate Gain/Loss pair sits under a disambiguating group",
+    groups.some((th) => /Close vs\. Buy Price/.test(th.textContent)));
+  const salesGroups = [...d.querySelectorAll("#salesTable tr.colgroups th")];
+  check("sales columns are grouped too",
+    salesGroups.reduce((a, th) => a + Number(th.getAttribute("colspan")), 0) ===
+      d.querySelectorAll("#salesTable thead tr:not(.colgroups) th").length);
+
+  // The sorted column announces itself rather than leaving the arrow implicit.
+  d.querySelector('#holdingsTable th[data-sort="market_value"]').click();
+  check("sorted column is marked aria-sort",
+    d.querySelector('#holdingsTable th[data-sort="market_value"]').getAttribute("aria-sort") === "ascending");
+  d.querySelector('#holdingsTable th[data-sort="market_value"]').click();
+  check("aria-sort flips with the direction",
+    d.querySelector('#holdingsTable th[data-sort="market_value"]').getAttribute("aria-sort") === "descending");
+  check("only one column claims a sort",
+    d.querySelectorAll("#holdingsTable th[aria-sort]").length === 1);
+
+  // The tablist is one tab stop; arrows move inside it.
+  const holdTab = d.querySelector('.tab[data-tab="holdings"]');
+  holdTab.click();
+  check("the selected tab is the only one in the tab order",
+    holdTab.tabIndex === 0 && d.querySelector('.tab[data-tab="sales"]').tabIndex === -1);
+  key(holdTab, "ArrowRight");
+  check("ArrowRight moves to the next section",
+    d.querySelector('.tab[data-tab="chart"]').getAttribute("aria-selected") === "true" && !$("tab-chart").hidden);
+  key(d.querySelector('.tab[data-tab="chart"]'), "ArrowLeft");
+  check("ArrowLeft moves back", holdTab.getAttribute("aria-selected") === "true" && !$("tab-holdings").hidden);
+  key(holdTab, "End");
+  check("End jumps to the last section",
+    d.querySelector('.tab[data-tab="add"]').getAttribute("aria-selected") === "true");
+  holdTab.click();
+
+  // Clear All lives behind a menu now, but must still be reachable.
+  check("destructive actions are fenced behind a menu",
+    !!$("fileMenu") && $("fileMenu").contains($("clearBtn")) && $("fileMenu").contains($("saveBtn")));
+  check("the file menu starts closed", $("fileMenu").open === false);
+}
+
+console.log("\n--- light / dark mode ---");
+{
+  const root = d.documentElement;
+  const btn = $("themeBtn");
+  check("a theme is stamped on <html> at load", ["light", "dark"].includes(root.getAttribute("data-theme")),
+    root.getAttribute("data-theme"));
+
+  // Start from a known state, then click twice: dark, then back to light.
+  w.localStorage.removeItem("gp-theme");
+  btn.click();
+  const first = root.getAttribute("data-theme");
+  btn.click();
+  const second = root.getAttribute("data-theme");
+  check("clicking the toggle switches theme", first !== second, `${first} then ${second}`);
+  check("clicking twice returns to where it started", ["light", "dark"].includes(second));
+
+  // Land on dark and check what it leaves behind.
+  if (root.getAttribute("data-theme") !== "dark") btn.click();
+  check("dark mode is stamped as data-theme=dark", root.getAttribute("data-theme") === "dark");
+  check("the toggle reports its pressed state", btn.getAttribute("aria-pressed") === "true");
+  check("the toggle names the theme it switches TO",
+    /light/i.test(btn.getAttribute("aria-label")), btn.getAttribute("aria-label"));
+  check("the choice is remembered for next time", w.localStorage.getItem("gp-theme") === "dark");
+  check("the toggle offers both a sun and a moon glyph",
+    !!btn.querySelector(".i-sun") && !!btn.querySelector(".i-moon"));
+
+  btn.click();
+  check("light mode is stamped as data-theme=light", root.getAttribute("data-theme") === "light");
+  check("light is remembered too", w.localStorage.getItem("gp-theme") === "light");
+  check("the toggle now names dark", /dark/i.test(btn.getAttribute("aria-label")));
+
+  // The chart's series colours come from the stylesheet, not a frozen literal,
+  // so a theme flip has somewhere to read new values from.
+  check("chart series colours are read from the theme, not hardcoded in the SVG",
+    !/stroke="#[0-9a-fA-F]{6}"/.test($("chartSvg").innerHTML), $("chartSvg").innerHTML.slice(0, 120));
+}
+
+console.log("\n--- icon and profile links ---");
+{
+  const icon = d.querySelector('link[rel="icon"]');
+  check("the app has its own icon file", icon?.getAttribute("href") === "static/favicon.svg",
+    icon?.getAttribute("href"));
+  // Relative, not rooted: the showcase serves this page under a stripped
+  // /portfolio-manager/app/ prefix, which a leading slash would escape.
+  check("no asset or API URL is rooted",
+    [...d.querySelectorAll("[src],[href]")]
+      .map((e) => e.getAttribute("src") || e.getAttribute("href"))
+      .filter((v) => v && /^\/(static|api)\//.test(v)).length === 0);
+  check("a brand mark sits in the app bar", !!d.querySelector(".brand .brand-mark svg"));
+
+  const gh = d.querySelector('.appbar a[data-social="github"]');
+  const li = d.querySelector('.appbar a[data-social="linkedin"]');
+  check("GitHub link present in the app bar",
+    gh?.getAttribute("href") === "https://github.com/nicholasbaillargeon-ux", gh?.getAttribute("href"));
+  check("LinkedIn link present in the app bar",
+    li?.getAttribute("href") === "https://www.linkedin.com/in/nick-baillargeon16", li?.getAttribute("href"));
+  check("both profile links carry their own logo", !!gh?.querySelector("svg") && !!li?.querySelector("svg"));
+  check("both open in a new tab without leaking the referrer",
+    [gh, li].every((a) => a.getAttribute("target") === "_blank" && /noopener/.test(a.getAttribute("rel"))));
+  check("both are labelled for a screen reader",
+    [gh, li].every((a) => /github|linkedin/i.test(a.getAttribute("aria-label") || "")));
+  check("the footer repeats the profile links",
+    d.querySelectorAll('.site-foot a[href*="github.com"], .site-foot a[href*="linkedin.com"]').length === 2);
+}
+
+console.log(`\n${"=".repeat(60)}`);
+console.log(`  ${pass} passed, ${fail} failed`);
+if (failures.length) console.log("  failed: " + failures.join(", "));
+console.log("  JS runtime errors: " + (errors.length ? errors.join(" | ") : "none"));
+console.log(`${"=".repeat(60)}\n`);
+process.exit(fail || errors.length ? 1 : 0);

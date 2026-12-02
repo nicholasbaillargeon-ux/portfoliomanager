@@ -1,0 +1,19 @@
+[project]
+name = "grandpa-app"
+version = "1.0.0"
+description = "Stock Portfolio Manager - buys, sales, live Yahoo Finance prices, gain/loss, short/long term"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "yfinance>=0.2.50",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
+]

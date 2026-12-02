@@ -1,0 +1,19 @@
+# The virtualenv is rebuilt from uv.lock inside the image; copying the host's
+# would ship a venv whose shebangs point at /home/nbaillar.
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+
+# Real data and its safety copies are never part of an image — they are the
+# /data volume.
+portfolio.db
+portfolio.db-wal
+portfolio.db-shm
+backups/
+
+# Not needed at run time.
+tests/
+node_modules/
+*.bak
+.git
