@@ -92,6 +92,12 @@
       </svg>
     </button>
   </div>
+  <!-- Indeterminate progress under the bar: shown while ANY request is in
+       flight. Deliberately non-blocking — market-lab can cover its output with
+       a spinner because the figures are stale until the recompute lands; here
+       the table on screen is still perfectly readable mid-refresh, so covering
+       it would take away something useful. -->
+  <div class="loadbar" id="loadbar" hidden aria-hidden="true"><span></span></div>
 </header>
 
 <div class="wrap">
@@ -147,6 +153,10 @@
       <div class="chart-wrap" id="chartWrap">
         <div id="chartSvg"></div>
         <div class="tip" id="chartTip" hidden></div>
+        <!-- The one place a real spinner earns its keep: /api/history walks
+             every trading day since the first purchase, so on "All" it is the
+             slow recompute market-lab puts behind dcc.Loading. -->
+        <div class="chart-spinner" aria-hidden="true"><span class="spinner"></span></div>
       </div>
 
       <div id="chartTable" hidden></div>

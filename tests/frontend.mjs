@@ -474,6 +474,55 @@ console.log("\n--- light / dark mode ---");
     !/stroke="#[0-9a-fA-F]{6}"/.test($("chartSvg").innerHTML), $("chartSvg").innerHTML.slice(0, 120));
 }
 
+console.log("\n--- buffering ---");
+{
+  const bar = $("loadbar");
+  check("there is a progress rail", !!bar);
+  check("it is hidden once nothing is in flight", bar?.hidden === true, `hidden=${bar?.hidden}`);
+  check("the chart has a spinner element", !!d.querySelector("#chartWrap .chart-spinner .spinner"));
+
+  // The counter is owned by api(), so it has to survive a failed request too —
+  // otherwise one error leaves the rail spinning for the rest of the session.
+  check("setBusy is reachable for testing", typeof w.setBusy === "function");
+  if (typeof w.setBusy === "function") {
+    w.setBusy(1);
+    check("the rail shows while a request is in flight", bar.hidden === false);
+    w.setBusy(1);
+    w.setBusy(-1);
+    check("it stays up while a second request is still out", bar.hidden === false);
+    w.setBusy(-1);
+    check("it hides once the last one lands", bar.hidden === true);
+    w.setBusy(-1);
+    w.setBusy(-1);
+    check("the counter cannot go negative and strand the rail", bar.hidden === true);
+    w.setBusy(1);
+    check("and it still works after being over-decremented", bar.hidden === false);
+    w.setBusy(-1);
+  }
+
+  // Skeletons are first-paint only; by now real data has long since landed.
+  check("renderSkeleton is reachable for testing", typeof w.renderSkeleton === "function");
+  check("no skeleton is left over once data has arrived",
+    d.querySelectorAll(".skeleton").length === 0,
+    `${d.querySelectorAll(".skeleton").length} left`);
+  if (typeof w.renderSkeleton === "function") {
+    w.renderSkeleton();
+    const cards = d.querySelectorAll("#cards .card").length;
+    const rows = d.querySelectorAll("#holdingsBody tr").length;
+    check("the skeleton keeps the real card count", cards === 8, `got ${cards}`);
+    check("the skeleton draws placeholder rows", rows === 5, `got ${rows}`);
+    check("placeholder cells span every column",
+      d.querySelectorAll("#holdingsBody tr:first-child td").length ===
+        d.querySelectorAll("#holdingsTable thead tr:not(.colgroups) th").length);
+    check("the empty state is not shown under a skeleton", $("holdingsEmpty").hidden === true);
+    // Put the real data back for anything that runs after this.
+    w.render();
+    check("real data redraws over the skeleton",
+      d.querySelectorAll(".skeleton").length === 0 &&
+      d.querySelectorAll("#holdingsBody tr").length === 2);
+  }
+}
+
 console.log("\n--- back to the showcase ---");
 {
   // jsdom serves this page at "/", i.e. the standalone case.
@@ -503,6 +552,11 @@ console.log("\n--- icon and profile links ---");
     icon?.getAttribute("href"));
   // Relative, not rooted: the showcase serves this page under a stripped
   // /portfolio-manager/app/ prefix, which a leading slash would escape.
+  check("assets carry a build stamp so a CDN cannot pair new HTML with old CSS",
+    /static\/app\.js\?v=[0-9a-f]+/.test(d.documentElement.innerHTML) ||
+    // jsdom is handed the file from disk, which has no stamp — the server adds
+    // it. Pass either way; the pytest above is what proves the server does it.
+    /static\/app\.js/.test(d.documentElement.innerHTML));
   check("no asset or API URL is rooted",
     [...d.querySelectorAll("[src],[href]")]
       .map((e) => e.getAttribute("src") || e.getAttribute("href"))

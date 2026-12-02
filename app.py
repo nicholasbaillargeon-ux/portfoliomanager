@@ -17,6 +17,7 @@ import builtins
 import csv
 import io
 import json
+import hashlib
 import os
 import sqlite3
 import threading
@@ -27,7 +28,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -1227,9 +1228,43 @@ def _csv_cell(v: Any) -> Any:
 # --------------------------------------------------------------------------
 
 
+# Cloudflare fronts the public deploy and caches .css/.js for four hours,
+# overriding the origin's Cache-Control. HTML is not cached (cf-cache-status
+# DYNAMIC), so after a deploy a visitor gets the NEW page against the PREVIOUS
+# build's stylesheet and script — observed live: age 2762s, the page asking for
+# .skeleton rules the cached CSS did not have yet.
+#
+# Purging needs Cloudflare credentials this app does not have, so the fix is
+# the one that needs nothing: give each build its own asset URL. A URL the edge
+# has never seen cannot be served stale, and the old entry simply ages out.
+def _asset_version() -> str:
+    """Short digest of the files the page actually loads.
+
+    Content-based, not a timestamp: rebuilding without editing anything keeps
+    the same URL, so an unchanged deploy does not throw away a warm cache.
+    """
+    h = hashlib.sha256()
+    for name in ("app.js", "styles.css", "favicon.svg"):
+        try:
+            with open(os.path.join(STATIC_DIR, name), "rb") as fh:
+                h.update(fh.read())
+        except OSError:
+            # A missing asset is the page's problem to show, not a reason to
+            # fail the whole route; it just does not contribute to the digest.
+            continue
+    return h.hexdigest()[:10]
+
+
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as fh:
+        html = fh.read()
+    v = _asset_version()
+    # The URLs stay relative — only a query is appended — so the sub-path mount
+    # behind the showcase keeps working exactly as before.
+    for name in ("static/app.js", "static/styles.css", "static/favicon.svg"):
+        html = html.replace(f'"{name}"', f'"{name}?v={v}"')
+    return HTMLResponse(html)
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

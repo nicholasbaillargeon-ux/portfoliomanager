@@ -230,8 +230,26 @@ def test_static_assets_are_served(client, path):
 
 def test_index_page_wires_up_the_javascript(client):
     body = client.get("/").text
-    assert 'src="static/app.js"' in body and 'href="static/styles.css"' in body
+    assert re.search(r'src="static/app\.js\?v=[0-9a-f]+"', body)
+    assert re.search(r'href="static/styles\.css\?v=[0-9a-f]+"', body)
     assert "Stock Portfolio Manager" in body
+
+
+def test_assets_are_versioned_so_a_cdn_cannot_serve_a_stale_pair(client):
+    """Cloudflare caches .css/.js for four hours and ignores the origin's
+    Cache-Control, while leaving HTML uncached — so a deploy otherwise serves
+    new markup against the previous build's styles. Each build stamps its own
+    asset URLs, which the edge has never seen and therefore cannot have stale."""
+    body = client.get("/").text
+    versions = set(re.findall(r'static/[a-z.]+\?v=([0-9a-f]+)', body))
+    assert len(versions) == 1, f"every asset should carry one build stamp, got {versions}"
+    # Content-addressed, so an unchanged rebuild keeps its warm cache.
+    assert client.get("/").text == body
+    # Stamping must not have rooted the URLs; the sub-path mount depends on
+    # them staying relative. (test_front_end_urls_are_relative_... owns that
+    # check in full — a naive "/static/" search here only matched the comment
+    # in index.html that explains the rule.)
+    assert 'src="/static/' not in body and 'href="/static/' not in body
 
 
 def test_front_end_urls_are_relative_so_the_app_survives_a_sub_path(client):

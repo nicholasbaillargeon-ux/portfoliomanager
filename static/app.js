@@ -158,7 +158,29 @@ function toast(msg, isErr = false) {
  */
 const url = (path) => String(path).replace(/^\//, "");
 
+/**
+ * How many requests are in flight. Incremented in api() rather than at each
+ * call site, so a new endpoint cannot forget to show that it is working — and
+ * a failed request still decrements, because the finally block owns it.
+ */
+let inflight = 0;
+
+function setBusy(delta) {
+  inflight = Math.max(0, inflight + delta);
+  const bar = $("loadbar");
+  if (bar) bar.hidden = inflight === 0;
+}
+
 async function api(path, opts = {}) {
+  setBusy(1);
+  try {
+    return await apiRaw(path, opts);
+  } finally {
+    setBusy(-1);
+  }
+}
+
+async function apiRaw(path, opts = {}) {
   const res = await fetch(url(path), {
     headers: { "Content-Type": "application/json" },
     ...opts,
@@ -175,12 +197,16 @@ async function api(path, opts = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+let firstLoadDone = false;
+
 async function load(refresh = false) {
   const btn = $("refreshBtn");
   btn.disabled = true;
   btn.textContent = refresh ? "↻ Refreshing…" : btn.textContent;
+  if (!firstLoadDone) renderSkeleton();
   try {
     DATA = await api(`/api/portfolio${refresh ? "?refresh=true" : ""}`);
+    firstLoadDone = true;
     render();
     // Keep the chart in step with the table. The server caches history by a
     // portfolio fingerprint, so an unchanged portfolio costs a few milliseconds.
@@ -188,10 +214,43 @@ async function load(refresh = false) {
     else if (CHART.data) CHART.data = null;
   } catch (e) {
     toast(e.message, true);
+    // A first load that failed must not leave the skeleton up pretending to be
+    // data that is still coming — clear to the real empty state.
+    if (!firstLoadDone) {
+      $("cards").innerHTML = "";
+      $("holdingsBody").innerHTML = "";
+      $("holdingsEmpty").hidden = false;
+      $("holdingsTable").parentElement.hidden = true;
+      $("asof").textContent = "Could not reach the price feed";
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = "↻ Refresh Prices";
   }
+}
+
+/* ------------------------------------------------------------- skeletons */
+
+/**
+ * The shape of the page before any data exists. Only ever drawn once, for the
+ * first load: a refresh already has real figures on screen and replacing them
+ * with grey boxes would be a downgrade, not feedback.
+ */
+function renderSkeleton() {
+  $("cards").innerHTML = Array.from({ length: 8 }, (_, i) =>
+    `<div class="card${i < 2 ? " card-hero" : ""}">
+       <div class="label skeleton">Loading</div>
+       <div class="value skeleton">$000,000.00</div>
+       <div class="sub skeleton">loading</div>
+     </div>`).join("");
+
+  const cols = $("holdingsTable").querySelectorAll("thead tr:not(.colgroups) th").length;
+  $("holdingsBody").innerHTML = Array.from({ length: 5 }, () =>
+    `<tr>${Array.from({ length: cols },
+      (_, c) => `<td${c === 0 ? ' class="ta-l"' : ""}><span class="skeleton">0,000.00</span></td>`).join("")}</tr>`
+  ).join("");
+  $("holdingsEmpty").hidden = true;
+  $("holdingsTable").parentElement.hidden = false;
 }
 
 /* ---------------------------------------------------------------- render */
