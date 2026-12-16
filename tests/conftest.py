@@ -33,8 +33,11 @@ def app_mod(monkeypatch):
     os.close(fd)
     os.unlink(path)  # let the app create it
     monkeypatch.setenv("GRANDPA_DB", path)
+    monkeypatch.delenv("GRANDPA_VISITORS", raising=False)
 
     import app as app_module
+    import visitors
+    importlib.reload(visitors)
     app_module = importlib.reload(app_module)
 
     def fake_get_quotes(symbols, force=False):

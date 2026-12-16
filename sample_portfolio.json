@@ -1,0 +1,142 @@
+{
+ "format": "grandpa-portfolio",
+ "version": 1,
+ "counts": {
+  "lots": 9,
+  "sales": 3
+ },
+ "lots": [
+  {
+   "stock_name": "Apple Inc.",
+   "symbol": "AAPL",
+   "broker": "Fidelity Joint Brokerage",
+   "acct_last4": "4821",
+   "purchase_date": "2019-06-03",
+   "shares": 100.0,
+   "price": 41.39,
+   "fee": 4.95,
+   "notes": "[sample] long-term winner, still held",
+   "sales": []
+  },
+  {
+   "stock_name": "The Coca-Cola Company",
+   "symbol": "KO",
+   "broker": "Fidelity Joint Brokerage",
+   "acct_last4": "4821",
+   "purchase_date": "2021-03-15",
+   "shares": 200.0,
+   "price": 43.43,
+   "fee": 4.95,
+   "notes": "[sample] dividend holding",
+   "sales": []
+  },
+  {
+   "stock_name": "Microsoft Corporation",
+   "symbol": "MSFT",
+   "broker": "Fidelity Joint Brokerage",
+   "acct_last4": "4821",
+   "purchase_date": "2022-01-10",
+   "shares": 50.0,
+   "price": 301.58,
+   "fee": 0.0,
+   "notes": "[sample] partially sold",
+   "sales": [
+    {
+     "sale_date": "2025-04-14",
+     "shares_sold": 20.0,
+     "sale_price": 382.57,
+     "sale_fee": 0.0,
+     "notes": "[sample]"
+    }
+   ]
+  },
+  {
+   "stock_name": "NVIDIA Corporation",
+   "symbol": "NVDA",
+   "broker": "Fidelity Joint Brokerage",
+   "acct_last4": "4821",
+   "purchase_date": "2026-02-02",
+   "shares": 40.0,
+   "price": 185.18,
+   "fee": 0.0,
+   "notes": "[sample] recent buy, short term",
+   "sales": []
+  },
+  {
+   "stock_name": "Johnson & Johnson",
+   "symbol": "JNJ",
+   "broker": "Schwab Rollover IRA",
+   "acct_last4": "9088",
+   "purchase_date": "2023-09-05",
+   "shares": 75.0,
+   "price": 146.82,
+   "fee": 0.0,
+   "notes": "[sample]",
+   "sales": []
+  },
+  {
+   "stock_name": "AT&T Inc.",
+   "symbol": "T",
+   "broker": "Schwab Rollover IRA",
+   "acct_last4": "9088",
+   "purchase_date": "2018-04-02",
+   "shares": 300.0,
+   "price": 14.4,
+   "fee": 6.95,
+   "notes": "[sample] underwater",
+   "sales": []
+  },
+  {
+   "stock_name": "Intel Corporation",
+   "symbol": "INTC",
+   "broker": "Schwab Rollover IRA",
+   "acct_last4": "9088",
+   "purchase_date": "2026-03-10",
+   "shares": 150.0,
+   "price": 46.78,
+   "fee": 0.0,
+   "notes": "[sample] sold same year",
+   "sales": [
+    {
+     "sale_date": "2026-07-01",
+     "shares_sold": 150.0,
+     "sale_price": 127.02,
+     "sale_fee": 0.0,
+     "notes": "[sample]"
+    }
+   ]
+  },
+  {
+   "stock_name": "Procter & Gamble",
+   "symbol": "PG",
+   "broker": "Vanguard Individual",
+   "acct_last4": "3310",
+   "purchase_date": "2025-11-12",
+   "shares": 60.0,
+   "price": 143.84,
+   "fee": 0.0,
+   "notes": "[sample]",
+   "sales": []
+  },
+  {
+   "stock_name": "The Walt Disney Company",
+   "symbol": "DIS",
+   "broker": "Vanguard Individual",
+   "acct_last4": "3310",
+   "purchase_date": "2024-05-20",
+   "shares": 80.0,
+   "price": 100.09,
+   "fee": 0.0,
+   "notes": "[sample] fully sold",
+   "sales": [
+    {
+     "sale_date": "2026-06-15",
+     "shares_sold": 80.0,
+     "sale_price": 100.92,
+     "sale_fee": 0.0,
+     "notes": "[sample]"
+    }
+   ]
+  }
+ ]
+}

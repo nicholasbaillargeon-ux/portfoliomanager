@@ -27,16 +27,37 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+
+import visitors
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("GRANDPA_DB", os.path.join(HERE, "portfolio.db"))
 STATIC_DIR = os.path.join(HERE, "static")
 
 app = FastAPI(title="Grandpa's Stock Portfolio Manager")
+
+
+@app.middleware("http")
+async def _who(req: Request, call_next):
+    if visitors.on():
+        visitors.visitor.set(visitors.valid(req.cookies.get(visitors.COOKIE)))
+    return await call_next(req)
+
+
+@app.exception_handler(visitors.NoRoom)
+async def _no_room(_, exc):
+    return JSONResponse({"detail": str(exc)}, 400)
+
+
+def _remember(res: Response, req: Request, key: str) -> None:
+    # No path: the browser scopes the cookie to wherever the app is mounted.
+    res.set_cookie(visitors.COOKIE, key, max_age=visitors.COOKIE_SECONDS, path=None,
+                   httponly=True, samesite="lax",
+                   secure="https" in req.headers.get("cf-visitor", ""))
 
 
 # --------------------------------------------------------------------------
@@ -74,7 +95,7 @@ CREATE INDEX IF NOT EXISTS idx_sales_lot ON sales(lot_id);
 
 
 @contextmanager
-def db(write: bool = False):
+def db(write: bool = False, path: str | None = None):
     """A database transaction.
 
     Pass write=True for anything that reads a value and then writes based on it
@@ -82,7 +103,9 @@ def db(write: bool = False):
     IMMEDIATE, which takes the write lock up front so two requests cannot both
     read "40 shares remain" and both sell them.
     """
-    conn = sqlite3.connect(DB_PATH, timeout=30.0, isolation_level=None)
+    if path is None:
+        path = visitors.database(write) if visitors.on() else DB_PATH
+    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     try:
@@ -99,8 +122,8 @@ def db(write: bool = False):
         conn.close()
 
 
-def init_db() -> None:
-    conn = sqlite3.connect(DB_PATH, timeout=30.0, isolation_level=None)
+def init_db(path: str) -> None:
+    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
     try:
         # WAL lets readers work while a write is in flight — the page refreshes
         # every minute, so reads and writes overlap constantly.
@@ -111,7 +134,8 @@ def init_db() -> None:
         conn.close()
 
 
-init_db()
+if not visitors.on():
+    init_db(DB_PATH)      # the public copy makes its sample below, once import exists
 
 
 # --------------------------------------------------------------------------
@@ -509,6 +533,9 @@ def load_portfolio(force_refresh: bool = False) -> dict[str, Any]:
         "lots": lots,
         "sales": [s for l in lots for s in l["sales"]],
         "totals": totals,
+        # Tells the page to say whose portfolio this is. Never set on the owner's copy.
+        "private": visitors.on(),
+        "sample": visitors.on() and visitors.saved(visitors.visitor.get()) is None,
         "as_of": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
         "accounts": sorted({l["account_label"] for l in lots if l["account_label"] != "—"}),
     }
@@ -937,7 +964,10 @@ def api_history(range: str = "1y", refresh: bool = False):
     """Portfolio value over time, for the chart."""
     rng = range if range in RANGES else "1y"
 
-    key = _portfolio_fingerprint()
+    # Two visitors can hold portfolios with the same counts, so whose it is has
+    # to be part of the key or one would be shown the other's chart.
+    key = f"{visitors.database(False)}|" if visitors.on() else ""
+    key += _portfolio_fingerprint()
     now = time.time()
     hit = _history_cache.get(key)
     if hit and not refresh and now - hit[0] < HISTORY_CACHE_SECONDS:
@@ -948,8 +978,8 @@ def api_history(range: str = "1y", refresh: bool = False):
         except Exception as exc:
             return {"range": rng, "points": [], "error": str(exc)[:200] or "history unavailable"}
         _history_cache[key] = (now, full)
-        if len(_history_cache) > 8:                      # keep the cache tiny
-            for k in sorted(_history_cache, key=lambda k: _history_cache[k][0])[:-8]:
+        if len(_history_cache) > 64:                     # keep the cache tiny
+            for k in sorted(_history_cache, key=lambda k: _history_cache[k][0])[:-64]:
                 _history_cache.pop(k, None)
 
     points = full["points"]
@@ -995,6 +1025,13 @@ def api_history(range: str = "1y", refresh: bool = False):
 # --------------------------------------------------------------------------
 
 BACKUP_DIR = os.environ.get("GRANDPA_BACKUPS", os.path.join(HERE, "backups"))
+
+
+def backup_dir() -> str:
+    return visitors.backups() if visitors.on() else BACKUP_DIR
+
+
+
 BACKUP_FORMAT = "grandpa-portfolio"
 BACKUP_VERSION = 1
 KEEP_SNAPSHOTS = 20
@@ -1034,7 +1071,8 @@ def export_portfolio() -> dict[str, Any]:
     }
 
 
-def import_portfolio(payload: dict[str, Any], mode: str = "replace") -> dict[str, int]:
+def import_portfolio(payload: dict[str, Any], mode: str = "replace",
+                     path: str | None = None) -> dict[str, int]:
     """Load a backup back in. mode='replace' wipes first; 'merge' adds to what is there."""
     if not isinstance(payload, dict) or payload.get("format") != BACKUP_FORMAT:
         raise HTTPException(400, "That does not look like a Stock Portfolio backup file.")
@@ -1073,7 +1111,7 @@ def import_portfolio(payload: dict[str, Any], mode: str = "replace") -> dict[str
                                      f"but only {lot.shares:g} were bought.")
         staged.append((lot, sales))
 
-    with db(write=True) as conn:
+    with db(write=True, path=path) as conn:
         if mode == "replace":
             conn.execute("DELETE FROM sales")
             conn.execute("DELETE FROM lots")
@@ -1099,6 +1137,20 @@ def import_portfolio(payload: dict[str, Any], mode: str = "replace") -> dict[str
     return {"lots": n_lots, "sales": n_sales}
 
 
+def _build_sample() -> None:
+    """What a visitor sees before they change anything. Rebuilt at every start,
+    so it always matches sample_portfolio.json."""
+    os.makedirs(visitors.ROOT, exist_ok=True)
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.unlink(visitors.sample_path() + suffix)
+        except OSError:
+            pass
+    init_db(visitors.sample_path())
+    with open(os.path.join(HERE, "sample_portfolio.json")) as fh:
+        import_portfolio(json.load(fh), path=visitors.sample_path())
+
+
 def _first_error(exc: Exception) -> str:
     errs = getattr(exc, "errors", None)
     if callable(errs):
@@ -1115,23 +1167,23 @@ def write_snapshot(reason: str = "manual") -> str | None:
     data = export_portfolio()
     if not data["lots"]:
         return None
-    os.makedirs(BACKUP_DIR, exist_ok=True)
+    os.makedirs(backup_dir(), exist_ok=True)
     # Millisecond precision plus a collision counter: two operations in the same
     # second must not overwrite each other's safety copy.
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
     name = f"portfolio-{stamp}-{reason}.json"
     n = 1
-    while os.path.exists(os.path.join(BACKUP_DIR, name)):
+    while os.path.exists(os.path.join(backup_dir(), name)):
         name = f"portfolio-{stamp}-{reason}-{n}.json"
         n += 1
-    with open(os.path.join(BACKUP_DIR, name), "w") as fh:
+    with open(os.path.join(backup_dir(), name), "w") as fh:
         json.dump(data, fh, indent=2)
 
     # Keep the directory from growing without bound.
-    snaps = sorted(f for f in os.listdir(BACKUP_DIR) if f.endswith(".json"))
+    snaps = sorted(f for f in os.listdir(backup_dir()) if f.endswith(".json"))
     for old in snaps[:-KEEP_SNAPSHOTS]:
         try:
-            os.unlink(os.path.join(BACKUP_DIR, old))
+            os.unlink(os.path.join(backup_dir(), old))
         except OSError:
             pass
     return name
@@ -1181,13 +1233,13 @@ def api_clear():
 @app.get("/api/snapshots")
 def api_snapshots():
     """The automatic safety copies taken before a clear or restore."""
-    if not os.path.isdir(BACKUP_DIR):
+    if not os.path.isdir(backup_dir()):
         return {"snapshots": []}
     out = []
-    for f in sorted(os.listdir(BACKUP_DIR), reverse=True):
+    for f in sorted(os.listdir(backup_dir()), reverse=True):
         if not f.endswith(".json"):
             continue
-        p = os.path.join(BACKUP_DIR, f)
+        p = os.path.join(backup_dir(), f)
         try:
             with open(p) as fh:
                 meta = json.load(fh)
@@ -1205,7 +1257,7 @@ def api_snapshots():
 @app.post("/api/snapshots/{name}/restore")
 def api_restore_snapshot(name: str):
     safe = os.path.basename(name)                       # never escape the backup dir
-    path = os.path.join(BACKUP_DIR, safe)
+    path = os.path.join(backup_dir(), safe)
     if not safe.endswith(".json") or not os.path.isfile(path):
         raise HTTPException(404, "That saved copy no longer exists.")
     with open(path) as fh:
@@ -1213,6 +1265,31 @@ def api_restore_snapshot(name: str):
     write_snapshot("before-undo")
     counts = import_portfolio(data, "replace")
     return {"ok": True, "restored": counts, "from": safe}
+
+
+class OpenIn(BaseModel):
+    key: str
+
+
+@app.post("/api/link")
+def api_link():
+    """The visitor's own key, for opening this portfolio on another device."""
+    if not visitors.on():
+        raise HTTPException(404, "Not found")
+    with db(write=True):
+        pass                    # the sample becomes theirs, so the link has something to open
+    return {"key": visitors.visitor.get()}
+
+
+# Beside the page rather than under /api/, so the cookie it sets gets the same
+# browser path as the one the page itself sets.
+@app.post("/open")
+def open_link(body: OpenIn, req: Request, res: Response):
+    key = visitors.valid(body.key)
+    if not visitors.on() or not visitors.saved(key):
+        raise HTTPException(404, "That private link does not open a portfolio any more.")
+    _remember(res, req, key)
+    return {"ok": True}
 
 
 CSV_COLUMNS = [
@@ -1255,7 +1332,7 @@ SALE_COLUMNS = [
 ]
 
 
-@app.get("/api/export.csv")
+@app.get("/api/export")
 def api_export(what: str = "holdings"):
     data = load_portfolio()
     buf = io.StringIO()
@@ -1315,7 +1392,7 @@ def _asset_version() -> str:
 
 
 @app.get("/")
-def index():
+def index(req: Request):
     with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as fh:
         html = fh.read()
     v = _asset_version()
@@ -1323,8 +1400,14 @@ def index():
     # behind the showcase keeps working exactly as before.
     for name in ("static/app.js", "static/styles.css", "static/favicon.svg"):
         html = html.replace(f'"{name}"', f'"{name}?v={v}"')
-    return HTMLResponse(html)
+    res = HTMLResponse(html)
+    if visitors.on():           # renewed on every visit, so a regular never loses it
+        _remember(res, req, visitors.visitor.get() or visitors.new_key())
+    return res
 
+
+if visitors.on():
+    _build_sample()
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

@@ -111,10 +111,10 @@ def main():
     payload = len(client.get("/api/portfolio").content)
     print(f"      response payload {payload / 1024:,.0f} KB\n")
 
-    med, p95 = timed(lambda: client.get("/api/export.csv?what=holdings"), n=10)
-    report("GET /api/export.csv (holdings)", med, p95, BUDGETS["csv_p95"])
-    med, p95 = timed(lambda: client.get("/api/export.csv?what=sales"), n=10)
-    report("GET /api/export.csv (sales)", med, p95, BUDGETS["csv_p95"])
+    med, p95 = timed(lambda: client.get("/api/export?what=holdings"), n=10)
+    report("GET /api/export (holdings)", med, p95, BUDGETS["csv_p95"])
+    med, p95 = timed(lambda: client.get("/api/export?what=sales"), n=10)
+    report("GET /api/export (sales)", med, p95, BUDGETS["csv_p95"])
 
     med, p95 = timed(lambda: client.get("/"), n=30)
     report("GET / (index page)", med, p95)

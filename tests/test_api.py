@@ -183,7 +183,7 @@ def _rows(text):
 def test_holdings_csv_has_every_requested_column(client, buy, sell):
     lot = buy(symbol="AAPL", shares=100, price=100.0, fee=5.0)
     sell(lot, shares=40, price=150.0)
-    r = client.get("/api/export.csv?what=holdings")
+    r = client.get("/api/export?what=holdings")
     assert r.status_code == 200
     assert "attachment" in r.headers["content-disposition"]
     assert r.headers["content-type"].startswith("text/csv")
@@ -206,7 +206,7 @@ def test_holdings_csv_has_every_requested_column(client, buy, sell):
 def test_sales_csv_has_broker_and_term(client, buy, sell):
     lot = buy(purchase_date="2020-01-02", shares=10, price=100.0)
     sell(lot, sale_date="2024-01-02", shares=10, price=150.0)
-    rows = _rows(client.get("/api/export.csv?what=sales").text)
+    rows = _rows(client.get("/api/export?what=sales").text)
     assert len(rows) == 1
     assert rows[0]["Broker Account"] == "Fidelity Joint Brokerage ...4821"
     assert rows[0]["Short/Long Term"] == "Long Term"
@@ -214,7 +214,7 @@ def test_sales_csv_has_broker_and_term(client, buy, sell):
 
 
 def test_csv_export_on_empty_portfolio_returns_headers_only(client):
-    text = client.get("/api/export.csv?what=holdings").text
+    text = client.get("/api/export?what=holdings").text
     assert len(_rows(text)) == 0
     assert "Symbol" in text.splitlines()[0]
 

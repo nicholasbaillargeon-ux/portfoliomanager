@@ -290,6 +290,8 @@ body {
 
 /* ============================================================ scorecards */
 
+.sample-note { margin: 0 0 13px; padding: 11px 15px; background: var(--accent-soft); border-radius: var(--radius-sm); }
+
 /* The overall market, above anything about this portfolio. */
 .markets {
   display: grid;

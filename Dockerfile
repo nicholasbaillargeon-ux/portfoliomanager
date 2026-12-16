@@ -56,7 +56,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --from=deps /app/.venv /app/.venv
-COPY app.py ./
+COPY app.py visitors.py sample_portfolio.json ./
 COPY static/ ./static/
 
 # Unprivileged, and the same uid the combined-showcase image uses so a shared

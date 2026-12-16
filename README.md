@@ -316,6 +316,26 @@ An asterisk (`*`) next to a price means it is the last good value that was cache
 
 ---
 
+## The public copy
+
+With `GRANDPA_VISITORS=<folder>` set, as it is on the showcase, every browser gets its
+own private portfolio instead of sharing one. A visitor sees the sample stocks until
+they change something; from then on their portfolio is a file of their own, named by a
+random cookie. **Portfolio file → Copy my private link** opens it on another device.
+Anyone holding that link can see and change the portfolio.
+
+Portfolios nobody has opened for 30 days are cleared only if the folder fills up
+(2,000 of them). One made like this is never cleared, and prints the key to put after
+`#open=` in the address:
+
+```bash
+python visitors.py create backup.json
+```
+
+Without that setting, as on the home network, nothing here applies.
+
+---
+
 ## Your data
 
 Everything is stored in **`~/grandpa_app/portfolio.db`**, a standard SQLite file.
@@ -345,7 +365,7 @@ uv run python tests/bench.py --lots 500
 `run_all.sh` spins up a scratch server on port 8102 with a throwaway database, so it
 never touches the live app or `portfolio.db`.
 
-**331 checks:** 165 backend (pytest) + 166 front-end (jsdom driving the real
+**344 checks:** 178 backend (pytest) + 166 front-end (jsdom driving the real
 `app.js`). Covered: cost basis and fee handling, partial sales, short/long-term
 boundaries at 364 / 365 / 366 days, portfolio totals reconciliation, every
 validation and guard rail, CSV exports, concurrent read/write safety, restart
@@ -379,6 +399,8 @@ afterwards.
 ```
 grandpa_app/
 ├── app.py              the server: database, calculations, Yahoo Finance, API
+├── visitors.py         the public copy: one private portfolio per browser
+├── sample_portfolio.json  the stocks a new visitor sees there
 ├── run.sh              manual start script (port 8101, for testing)
 ├── sample_data.py      load / clear the sample portfolio
 ├── backups/            automatic safety copies (before each clear or load)

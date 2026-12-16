@@ -259,6 +259,7 @@ function renderSkeleton() {
 function render() {
   $("asof").textContent = "Prices as of " + DATA.as_of;
   renderCards();
+  renderPrivate();
   renderTabCounts();
   renderHoldings();
   renderSales();
@@ -335,6 +336,43 @@ function renderCards() {
       </div>`;
     })
     .join("");
+}
+
+/** On the public copy every visitor has their own portfolio: say so while it is
+    still the sample, and offer the link that opens it on another device. */
+function renderPrivate() {
+  $("sampleNote").hidden = !DATA.sample;
+  $("linkBtn").hidden = !DATA.private;
+}
+
+async function copyPrivateLink() {
+  try {
+    const { key } = await api("/api/link", { method: "POST" });
+    const link = `${location.origin}${location.pathname}#open=${key}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast("Link copied. Anyone who has it can see and change this portfolio.");
+    } catch (_) {
+      prompt("Your private link. Anyone who has it can see and change this portfolio.", link);
+    }
+    load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+/** The key travels after the #, which browsers never send, so it stays out of
+    every server log. It is dropped from the address bar once used, so copying
+    the address later does not hand the portfolio over. */
+async function openPrivateLink() {
+  const key = (location.hash.match(/^#open=([0-9a-f]{32})$/) || [])[1];
+  if (!key) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    await api("/open", { method: "POST", body: JSON.stringify({ key }) });
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
 /** Row counts on the tabs, so a section's size is visible before you open it. */
@@ -1660,6 +1698,10 @@ $("sYear").addEventListener("change", renderSales);
 wireSort("holdingsTable", "holdings", renderHoldings);
 wireSort("salesTable", "sales", renderSales);
 
+$("linkBtn").addEventListener("click", copyPrivateLink);
+// A link pasted into a tab that already has the app open only changes the hash.
+window.addEventListener("hashchange", () => openPrivateLink().then(() => load()));
+
 $("a_purchase_date").value = todayISO();
-load();
+openPrivateLink().then(() => load());
 setInterval(() => load(), 60000); // keep prices fresh while the page is open

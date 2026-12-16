@@ -102,6 +102,11 @@
 
 <div class="wrap">
 
+  <!-- Public copy only: says whose portfolio this is. app.js reveals it. -->
+  <p class="note sample-note" id="sampleNote" hidden>These are <strong>sample stocks</strong>.
+    This portfolio is private to your browser, so change anything you like. To start your own,
+    use <strong>Portfolio file → Clear All</strong>.</p>
+
   <!-- ================================================ overall market -->
   <section class="markets" id="markets" aria-label="How the overall market is doing"></section>
 
@@ -190,7 +195,7 @@
       <div class="spacer"></div>
 
       <div class="toolbar-group">
-        <a class="btn btn-sm btn-icon" href="api/export.csv?what=holdings">
+        <a class="btn btn-sm btn-icon" href="api/export?what=holdings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
           CSV
         </a>
@@ -213,6 +218,11 @@
                     title="Load a portfolio back from a saved file">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V7"/><path d="m7 11 5-5 5 5"/><path d="M4 20h16"/></svg>
               Load from a file…
+            </button>
+            <button type="button" id="linkBtn" hidden
+                    title="Opens this portfolio on your phone or another computer">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7L12 7"/><path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7L12 17"/></svg>
+              Copy my private link
             </button>
             <div class="menu-sep"></div>
             <button type="button" class="btn-danger" id="clearBtn"
@@ -285,7 +295,7 @@
       </div>
       <div class="spacer"></div>
       <div class="toolbar-group">
-        <a class="btn btn-sm btn-icon" href="api/export.csv?what=sales">
+        <a class="btn btn-sm btn-icon" href="api/export?what=sales">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
           CSV
         </a>
