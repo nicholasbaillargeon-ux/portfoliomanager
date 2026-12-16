@@ -5,7 +5,7 @@ Grandpa's Stock Portfolio Manager
 A small, self-contained web app for tracking stock purchases and sales.
 
 Backend  : FastAPI + SQLite (single file database, no server to install)
-Prices   : Yahoo Finance via the `yfinance` package (live price + daily close)
+Prices   : Yahoo Finance via the `yfinance` package (daily closes)
 Frontend : static/index.html (plain HTML/CSS/JS, nothing to build)
 
 Run it with:   ./run.sh        (or: uv run uvicorn app:app --port 8090)
@@ -133,14 +133,17 @@ def _fi(fast_info: Any, key: str) -> Any:
 
 
 def _fetch_one(symbol: str) -> dict[str, Any]:
-    """Pull the live price and the most recent daily close for one symbol."""
+    """Pull the latest daily close, and the one before it, for one symbol.
+
+    While the market is open Yahoo's newest daily bar IS the current price, so
+    this one number serves as both "price now" and "closing price".
+    """
     out: dict[str, Any] = {
         "symbol": symbol,
-        "price": None,        # real time / most recent trade price
-        "prev_close": None,   # previous session's closing price
+        "price": None,        # most recent trade, only used if there are no daily bars
+        "prev_close": None,   # the close before `day_close`
         "day_close": None,    # latest daily closing price on record
-        "currency": None,
-        "long_name": None,
+        "price_date": None,   # the trading day `day_close` belongs to
         "error": None,
     }
     try:
@@ -148,31 +151,31 @@ def _fetch_one(symbol: str) -> dict[str, Any]:
 
         t = yf.Ticker(symbol)
 
-        # fast_info is the cheapest call and carries the live price.
+        # Both closes come from the same daily series. fast_info.previous_close
+        # is NOT the official close: it is the last after-hours trade, which put
+        # AMD's "previous close" $2.35 a share out and the day's gain with it.
+        # auto_adjust=False keeps an ex-dividend day from shifting the old close.
         try:
-            fi = t.fast_info
-            out["price"] = _num(_fi(fi, "last_price"))
-            out["prev_close"] = _num(_fi(fi, "previous_close"))
-            out["currency"] = _fi(fi, "currency")
-        except Exception:
-            pass
-
-        # Daily closes: last few sessions, so we can report the latest close
-        # even when the market is currently open.
-        try:
-            hist = t.history(period="5d", interval="1d")
+            hist = t.history(period="5d", interval="1d", auto_adjust=False)
             if hist is not None and not hist.empty:
                 closes = hist["Close"].dropna()
                 if len(closes):
-                    out["day_close"] = _num(closes.iloc[-1])
-                    if out["price"] is None:
-                        out["price"] = out["day_close"]
-                    if out["prev_close"] is None and len(closes) > 1:
-                        out["prev_close"] = _num(closes.iloc[-2])
+                    out["day_close"] = out["price"] = _num(closes.iloc[-1])
+                    out["price_date"] = closes.index[-1].strftime("%Y-%m-%d")
+                if len(closes) > 1:
+                    out["prev_close"] = _num(closes.iloc[-2])
         except Exception:
             pass
 
-        if out["price"] is None and out["day_close"] is None:
+        if out["day_close"] is None:
+            try:
+                fi = t.fast_info
+                out["price"] = _num(_fi(fi, "last_price"))
+                out["prev_close"] = _num(_fi(fi, "regular_market_previous_close"))
+            except Exception:
+                pass
+
+        if out["price"] is None:
             out["error"] = "no price data"
     except Exception as exc:  # yfinance missing, offline, bad symbol...
         out["error"] = str(exc)[:200] or "lookup failed"
@@ -215,10 +218,10 @@ def get_quotes(symbols: Iterable[str], force: bool = False) -> dict[str, dict[st
                     # Keep a previous good quote if this refresh failed.
                     old = _quote_cache.get(sym)
                     if q.get("error") and old and old[1].get("price") is not None:
-                        q["price"] = q["price"] or old[1].get("price")
-                        q["day_close"] = q["day_close"] or old[1].get("day_close")
-                        q["prev_close"] = q["prev_close"] or old[1].get("prev_close")
-                        q["stale"] = True
+                        # Whole, not field by field: a price from one day
+                        # beside a previous close from another is a wrong gain.
+                        q = {**old[1], "error": q["error"], "stale": True}
+                        result[sym] = q
                     _quote_cache[sym] = (now, q)
     return result
 
@@ -295,7 +298,23 @@ def classify_term(buy_date: str, sell_date: str) -> str:
     return "Long Term" if _days_held(buy_date, sell_date) > 365 else "Short Term"
 
 
-def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, Any] | None) -> dict[str, Any]:
+def _day_change(price: float | None, prev_close: float | None, price_date: str | None,
+                session: str | None, purchase_date: str, paid: float) -> float | None:
+    """How much one share moved in the latest trading session, for this owner."""
+    if price is None:
+        return None
+    if price_date:
+        if session and price_date < session:
+            return 0.0                  # did not trade this session
+        if purchase_date > price_date:
+            return 0.0                  # not owned yet when that price was set
+        if purchase_date == price_date:
+            return price - paid         # bought that day: the gain starts at the price paid
+    return price - prev_close if prev_close is not None else None
+
+
+def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, Any] | None,
+              session: str | None = None) -> dict[str, Any]:
     shares = float(row["shares"])
     price = float(row["price"])
     fee = float(row["fee"])
@@ -353,27 +372,23 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
     shares_remaining = round(shares - shares_sold_total, 6)
 
     q = quote or {}
-    live = _num(q.get("price"))
-    day_close = _num(q.get("day_close"))
+    # ONE price drives every figure on the row. Value used to come from the live
+    # price and the gain from the daily close, so cost + gain could miss value.
+    close = _num(q.get("day_close"))
+    if close is None:
+        close = _num(q.get("price"))
     prev_close = _num(q.get("prev_close"))
+    is_closed = shares_remaining <= 1e-9
 
-    # Value and unrealized gain on what is still held.
-    market_value = live * shares_remaining if live is not None else None
+    # Value and gain on what is still held: open_basis + unrealized == market_value.
+    market_value = 0.0 if is_closed else (close * shares_remaining if close is not None else None)
     open_basis = cost_per_share * shares_remaining
     unrealized = (market_value - open_basis) if market_value is not None else None
 
-    # "Daily closing price - purchase price" per share, and on the shares still
-    # held. This is the plain price-vs-price comparison: it ignores fees, so it
-    # stays consistent with the per-share number beside it. The fee-inclusive
-    # figure is `unrealized_gain` below.
-    close_vs_purchase_ps = (day_close - price) if day_close is not None else None
-    close_vs_purchase_total = (
-        close_vs_purchase_ps * shares_remaining if close_vs_purchase_ps is not None else None
-    )
-
-    # Today's move (live vs previous close) on the shares still held.
-    day_change_ps = (live - prev_close) if (live is not None and prev_close is not None) else None
+    day_change_ps = _day_change(close, prev_close, q.get("price_date"), session,
+                                row["purchase_date"], price)
     day_change_total = day_change_ps * shares_remaining if day_change_ps is not None else None
+    day_base = close - day_change_ps if day_change_ps is not None else None
 
     today = date.today().isoformat()
     return {
@@ -392,9 +407,9 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
         "total_cost": total_cost,
         "cost_per_share": cost_per_share,
 
-        "live_price": live,
-        "day_close": day_close,
+        "day_close": close,
         "prev_close": prev_close,
+        "price_date": q.get("price_date"),
         "quote_error": q.get("error"),
         "quote_stale": bool(q.get("stale")),
 
@@ -403,14 +418,13 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
         "unrealized_gain": unrealized,
         "unrealized_gain_pct": (unrealized / open_basis * 100) if (unrealized is not None and open_basis) else None,
 
-        "close_vs_purchase_per_share": close_vs_purchase_ps,
-        "close_vs_purchase_total": close_vs_purchase_total,
         "day_change_per_share": day_change_ps,
+        "day_change_pct": (day_change_ps / day_base * 100) if day_base else None,
         "day_change_total": day_change_total,
 
         "shares_sold": shares_sold_total,
         "shares_remaining": shares_remaining,
-        "is_closed": shares_remaining <= 1e-9,
+        "is_closed": is_closed,
         "proceeds_total": proceeds_total,
         "realized_gain": realized_total,
         "short_term_gain": short_term_gain,
@@ -454,21 +468,37 @@ def load_portfolio(force_refresh: bool = False) -> dict[str, Any]:
             quotes = {r["symbol"]: {"symbol": r["symbol"], "error": str(exc)[:200] or "price feed unavailable"}
                       for r in lot_rows}
 
-    lots = [build_lot(r, by_lot.get(r["id"], []), quotes.get(r["symbol"])) for r in lot_rows]
+    # The latest trading day any holding has a price for. A thinly traded stock
+    # whose last price is older than this has not moved today.
+    session = max((q["price_date"] for q in quotes.values() if q.get("price_date")), default=None)
+    lots = [build_lot(r, by_lot.get(r["id"], []), quotes.get(r["symbol"]), session)
+            for r in lot_rows]
+
+    # A stock with no price has a cost but no value. Counting one without the
+    # other is what makes cost + gain miss market value, so the open totals
+    # leave it out of both and name it in `unpriced`.
+    priced = [l for l in lots if l["market_value"] is not None]
+    gains = [l["unrealized_gain"] for l in priced if l["unrealized_gain"] > 0]
+    losses = [l["unrealized_gain"] for l in priced if l["unrealized_gain"] < 0]
 
     totals = {
         "lots": len(lots),
         "open_lots": sum(1 for l in lots if not l["is_closed"]),
-        "cost_open": sum(l["open_basis"] for l in lots),
-        "market_value": sum(l["market_value"] or 0.0 for l in lots),
-        "unrealized_gain": sum(l["unrealized_gain"] or 0.0 for l in lots),
+        "cost_open": sum(l["open_basis"] for l in priced),
+        "market_value": sum(l["market_value"] for l in priced),
+        "unrealized_gain": sum(gains) + sum(losses),
+        "unrealized_gains": sum(gains),
+        "unrealized_losses": sum(losses),
+        "lots_up": len(gains),
+        "lots_down": len(losses),
+        "unpriced": sorted({l["symbol"] for l in lots if l["market_value"] is None}),
         "day_change_total": sum(l["day_change_total"] or 0.0 for l in lots),
         "realized_gain": sum(l["realized_gain"] for l in lots),
         "short_term_gain": sum(l["short_term_gain"] for l in lots),
         "long_term_gain": sum(l["long_term_gain"] for l in lots),
         "proceeds_total": sum(l["proceeds_total"] for l in lots),
         "fees_paid": sum(l["fee"] for l in lots) + sum(s["sale_fee"] for l in lots for s in l["sales"]),
-        "priced": sum(1 for l in lots if l["live_price"] is not None),
+        "session_date": session,
     }
     totals["total_gain"] = totals["unrealized_gain"] + totals["realized_gain"]
     totals["unrealized_gain_pct"] = (
@@ -492,6 +522,37 @@ def load_portfolio(force_refresh: bool = False) -> dict[str, Any]:
 @app.get("/api/portfolio")
 def api_portfolio(refresh: bool = False):
     return load_portfolio(force_refresh=refresh)
+
+
+INDICES = [
+    ("^DJI", "DJIA", "Dow Jones Industrial Average"),
+    ("^GSPC", "S&P 500", "Standard & Poor's 500"),
+    ("^IXIC", "NASDAQ", "Nasdaq Composite"),
+]
+
+
+@app.get("/api/markets")
+def api_markets(refresh: bool = False):
+    """How the overall market is doing: index level, and points up or down."""
+    try:
+        quotes = get_quotes([s for s, _, _ in INDICES], force=refresh)
+    except Exception:
+        quotes = {}
+    out = []
+    for symbol, name, full_name in INDICES:
+        q = quotes.get(symbol) or {}
+        value = _num(q.get("day_close"))
+        if value is None:
+            value = _num(q.get("price"))
+        prev = _num(q.get("prev_close"))
+        change = value - prev if value is not None and prev else None
+        out.append({
+            "symbol": symbol, "name": name, "full_name": full_name,
+            "value": value, "change": change,
+            "change_pct": change / prev * 100 if change is not None else None,
+            "date": q.get("price_date"), "stale": bool(q.get("stale")),
+        })
+    return {"markets": out}
 
 
 @app.get("/api/lookup/{symbol}")
@@ -1157,20 +1218,18 @@ def api_restore_snapshot(name: str):
 CSV_COLUMNS = [
     ("stock_name", "Stock Name"),
     ("symbol", "Symbol"),
-    ("account_label", "Broker Account"),
     ("purchase_date", "Purchase Date"),
     ("shares", "Shares Purchased"),
     ("price", "Purchase Price"),
-    ("fee", "Transaction Cost"),
-    ("total_cost", "Total Cost"),
-    ("live_price", "Real-Time Price"),
-    ("day_close", "Daily Closing Price"),
-    ("close_vs_purchase_per_share", "Close - Purchase (per share)"),
-    ("close_vs_purchase_total", "Close - Purchase (position)"),
-    ("market_value", "Market Value"),
-    ("unrealized_gain", "Unrealized Gain/Loss"),
+    ("open_basis", "Total Cost (shares still held)"),
+    ("day_close", "Closing Price"),
+    ("day_change_per_share", "Daily Gain/Loss (per share)"),
+    ("day_change_total", "Daily Gain/Loss"),
+    ("unrealized_gain_pct", "Overall Gain/Loss %"),
+    ("unrealized_gain", "Overall Gain/Loss"),
     ("shares_sold", "Shares Sold"),
     ("shares_remaining", "Shares Remaining"),
+    ("market_value", "Market Value"),
     ("proceeds_total", "Total Sale Proceeds"),
     ("realized_gain", "Realized Gain/Loss"),
     ("short_term_gain", "Short Term Gain/Loss"),

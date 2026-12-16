@@ -290,11 +290,23 @@ body {
 
 /* ============================================================ scorecards */
 
-/* Two headline figures lead, the six supporting ones follow — a flat grid of
-   eight equal tiles gives the reader nothing to land on first. */
+/* The overall market, above anything about this portfolio. */
+.markets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 13px;
+  margin-bottom: 13px;
+}
+.market .value { font-variant-numeric: tabular-nums; }
+.move { font-size: 13px; font-variant-numeric: tabular-nums; }
+.market .move { font-size: 17px; margin-top: 2px; }
+.market .when { font-size: 13px; font-weight: 400; color: var(--ink-soft); margin-left: 4px; }
+
+/* Two headline figures lead and the three supporting ones follow: halves over
+   thirds, so both rows fill the width. */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  grid-template-columns: repeat(6, 1fr);
   gap: 13px;
   margin-bottom: 20px;
 }
@@ -327,10 +339,15 @@ body {
 .card .value { font-size: 27px; font-weight: 700; margin-top: 3px; line-height: 1.15; }
 .card .sub { font-size: 13.5px; color: var(--ink-soft); margin-top: 2px; }
 
-.card-hero { grid-column: span 2; background: var(--panel); }
+.cards .card { grid-column: span 2; }
+.cards .card-hero { grid-column: span 3; }
 .card-hero .value { font-size: 38px; }
 .card-hero .label { font-size: 13px; }
-@media (max-width: 900px) { .card-hero { grid-column: span 1; } }
+@media (max-width: 900px) {
+  .cards { grid-template-columns: 1fr; }
+  .cards .card, .cards .card-hero { grid-column: auto; }
+  .card-hero .value { font-size: 30px; }
+}
 
 /* ============================================================= buffering */
 
@@ -678,7 +695,7 @@ th {
 th.no-sort { cursor: default; }
 th:hover:not(.no-sort) { color: var(--accent-ink); background: var(--accent-soft); }
 
-/* Tier one: what the columns beneath it are about. Eighteen columns with no
+/* Tier one: what the columns beneath it are about. Fifteen columns with no
    grouping is the single hardest thing to read in this app. */
 tr.colgroups th {
   top: 0;
@@ -708,7 +725,7 @@ th:first-child, td:first-child {
   box-shadow: inset 0 -1px 0 var(--line), inset -1px 0 0 var(--line-strong);
 }
 thead th:first-child { z-index: 5; }
-td:nth-child(2), .ta-l { text-align: left; }
+table:not(#holdingsTable) td:nth-child(2), .ta-l { text-align: left; }
 
 tbody tr:hover td { background: var(--row-hover); }
 tr.closed td { color: var(--ink-soft); background: var(--row-closed); }
@@ -732,50 +749,46 @@ tfoot td:first-child { z-index: 4; box-shadow: inset 0 2px 0 var(--line-strong),
 
 /* Vertical rules at the group boundaries. Column counts are fixed by the
    markup, so the boundaries can be addressed positionally. */
-#holdingsTable tbody td:nth-child(2),
+#holdingsTable tbody td:nth-child(5),
 #holdingsTable tbody td:nth-child(7),
-#holdingsTable tbody td:nth-child(9),
-#holdingsTable tbody td:nth-child(11),
+#holdingsTable tbody td:nth-child(10),
+#holdingsTable tbody td:nth-child(12),
 #holdingsTable tbody td:nth-child(14),
-#holdingsTable tbody td:nth-child(17),
-#holdingsTable tfoot td:nth-child(2),
-#holdingsTable tfoot td:nth-child(7),
-#holdingsTable tfoot td:nth-child(9),
-#holdingsTable tfoot td:nth-child(11),
-#holdingsTable tfoot td:nth-child(14),
-#holdingsTable tfoot td:nth-child(17),
-#holdingsTable thead tr:not(.colgroups) th:nth-child(2),
+#holdingsTable thead tr:not(.colgroups) th:nth-child(5),
 #holdingsTable thead tr:not(.colgroups) th:nth-child(7),
-#holdingsTable thead tr:not(.colgroups) th:nth-child(9),
-#holdingsTable thead tr:not(.colgroups) th:nth-child(11),
+#holdingsTable thead tr:not(.colgroups) th:nth-child(10),
+#holdingsTable thead tr:not(.colgroups) th:nth-child(12),
 #holdingsTable thead tr:not(.colgroups) th:nth-child(14),
-#holdingsTable thead tr:not(.colgroups) th:nth-child(17),
 #salesTable tbody td:nth-child(2),
 #salesTable tbody td:nth-child(4),
 #salesTable tbody td:nth-child(8),
 #salesTable tbody td:nth-child(13),
-#salesTable tfoot td:nth-child(2),
-#salesTable tfoot td:nth-child(4),
-#salesTable tfoot td:nth-child(8),
-#salesTable tfoot td:nth-child(13),
 #salesTable thead tr:not(.colgroups) th:nth-child(2),
 #salesTable thead tr:not(.colgroups) th:nth-child(4),
 #salesTable thead tr:not(.colgroups) th:nth-child(8),
 #salesTable thead tr:not(.colgroups) th:nth-child(13) {
   box-shadow: inset 0 -1px 0 var(--line), inset -1px 0 0 var(--line-strong);
 }
-#holdingsTable thead tr:not(.colgroups) th:nth-child(2),
+#holdingsTable thead tr:not(.colgroups) th:nth-child(5),
 #holdingsTable thead tr:not(.colgroups) th:nth-child(7),
-#holdingsTable thead tr:not(.colgroups) th:nth-child(9),
-#holdingsTable thead tr:not(.colgroups) th:nth-child(11),
+#holdingsTable thead tr:not(.colgroups) th:nth-child(10),
+#holdingsTable thead tr:not(.colgroups) th:nth-child(12),
 #holdingsTable thead tr:not(.colgroups) th:nth-child(14),
-#holdingsTable thead tr:not(.colgroups) th:nth-child(17),
 #salesTable thead tr:not(.colgroups) th:nth-child(2),
 #salesTable thead tr:not(.colgroups) th:nth-child(4),
 #salesTable thead tr:not(.colgroups) th:nth-child(8),
 #salesTable thead tr:not(.colgroups) th:nth-child(13) {
   box-shadow: inset 0 -2px 0 var(--line-strong), inset -1px 0 0 var(--line-strong);
 }
+#holdingsTable tfoot td:nth-child(5),
+#holdingsTable tfoot td:nth-child(7),
+#holdingsTable tfoot td:nth-child(10),
+#holdingsTable tfoot td:nth-child(12),
+#holdingsTable tfoot td:nth-child(14),
+#salesTable tfoot td:nth-child(2),
+#salesTable tfoot td:nth-child(4),
+#salesTable tfoot td:nth-child(8),
+#salesTable tfoot td:nth-child(13),
 #holdingsTable tfoot td:first-child, #salesTable tfoot td:first-child {
   box-shadow: inset 0 2px 0 var(--line-strong), inset -1px 0 0 var(--line-strong);
 }
@@ -1033,7 +1046,12 @@ dialog .dlg-foot {
   .card .value { font-size: 21px; }
   .card .label { font-size: 11.5px; letter-spacing: .4px; }
   .card .sub { font-size: 12.5px; }
-  .card-hero { grid-column: span 2; }
+  .cards .card-hero, .cards .card:last-child { grid-column: span 2; }
+  .markets { gap: 8px; }
+  .market { padding: 10px 11px; }
+  .market .value { font-size: 17px; }
+  .market .move { font-size: 13px; }
+  .market .when { display: block; margin-left: 0; }
   .card-hero .value { font-size: 30px; }
   .tab { padding: 8px 13px; font-size: 14.5px; }
   .chart-value { font-size: 31px; }

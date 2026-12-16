@@ -163,7 +163,27 @@ def test_total_yahoo_outage_still_serves_the_portfolio(app_mod, monkeypatch, buy
     assert r.status_code == 200, f"portfolio died during an outage: {r.status_code}"
     l = r.json()["lots"][0]
     assert l["total_cost"] == pytest.approx(1001.0)
-    assert l["live_price"] is None
+    assert l["day_close"] is None
+
+
+def test_fetch_one_takes_both_closes_from_the_daily_series(app_mod, monkeypatch):
+    """Yahoo's fast_info.previous_close is an after-hours trade, not the close."""
+    import pandas as pd
+    import yfinance as yf
+
+    class Ticker:
+        fast_info = {"last_price": 999.0, "previous_close": 413.44}
+
+        def __init__(self, symbol): pass
+
+        def history(self, **kw):
+            return pd.DataFrame({"Close": [415.79, 454.45, float("nan")]},
+                                index=pd.to_datetime(["2026-12-15", "2026-12-16", "2026-12-17"]))
+
+    monkeypatch.setattr(yf, "Ticker", Ticker)
+    q = app_mod._fetch_one("AMD")
+    assert (q["day_close"], q["prev_close"], q["price_date"]) == (454.45, 415.79, "2026-12-16")
+    assert q["error"] is None
 
 
 def test_fetch_one_never_raises_on_a_bad_symbol(app_mod):

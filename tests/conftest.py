@@ -20,6 +20,8 @@ FAKE_QUOTES = {
     "AAPL": {"price": 200.0, "prev_close": 190.0, "day_close": 198.0},
     "MSFT": {"price": 300.0, "prev_close": 300.0, "day_close": 300.0},
     "KO":   {"price":  50.0, "prev_close":  52.0, "day_close":  51.0},
+    "^DJI":  {"price": 47916.42, "prev_close": 47713.51, "day_close": 47916.42, "price_date": "2026-12-16"},
+    "^GSPC": {"price": 6893.46, "prev_close": 6984.58, "day_close": 6893.46, "price_date": "2026-12-16"},
     "DEAD": {"price": None,  "prev_close": None,  "day_close": None, "error": "no price data"},
 }
 

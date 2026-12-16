@@ -191,14 +191,15 @@ def test_holdings_csv_has_every_requested_column(client, buy, sell):
     rows = _rows(r.text)
     assert len(rows) == 1
     row = rows[0]
-    for col in ["Stock Name", "Symbol", "Broker Account", "Purchase Date",
-                "Shares Purchased", "Purchase Price", "Transaction Cost",
-                "Real-Time Price", "Daily Closing Price", "Shares Sold",
+    for gone in ["Broker Account", "Transaction Cost", "Real-Time Price"]:
+        assert gone not in row
+    for col in ["Stock Name", "Symbol", "Purchase Date",
+                "Shares Purchased", "Purchase Price", "Closing Price",
+                "Daily Gain/Loss", "Overall Gain/Loss %", "Overall Gain/Loss", "Shares Sold",
                 "Shares Remaining", "Total Sale Proceeds", "Realized Gain/Loss",
                 "Short Term Gain/Loss", "Long Term Gain/Loss"]:
         assert col in row, f"missing column {col}"
     assert row["Symbol"] == "AAPL"
-    assert row["Broker Account"] == "Fidelity Joint Brokerage ...4821"
     assert float(row["Shares Remaining"]) == 60
 
 
@@ -216,6 +217,29 @@ def test_csv_export_on_empty_portfolio_returns_headers_only(client):
     text = client.get("/api/export.csv?what=holdings").text
     assert len(_rows(text)) == 0
     assert "Symbol" in text.splitlines()[0]
+
+
+# ------------------------------------------------------------------ markets
+
+
+def test_markets_report_level_and_change(client):
+    m = {x["name"]: x for x in client.get("/api/markets").json()["markets"]}
+    assert list(m) == ["DJIA", "S&P 500", "NASDAQ"]
+    assert m["DJIA"]["value"] == 47916.42
+    assert m["DJIA"]["change"] == pytest.approx(202.91)
+    assert m["DJIA"]["change_pct"] == pytest.approx(202.91 / 47713.51 * 100)
+    assert m["S&P 500"]["change"] < 0
+    # The stub has no NASDAQ: it is still listed, with nothing made up.
+    assert (m["NASDAQ"]["value"], m["NASDAQ"]["change"]) == (None, None)
+
+
+def test_markets_survive_a_price_feed_outage(client, app_mod, monkeypatch):
+    def down(*a, **k):
+        raise RuntimeError("no network")
+    monkeypatch.setattr(app_mod, "get_quotes", down)
+    r = client.get("/api/markets")
+    assert r.status_code == 200
+    assert [x["value"] for x in r.json()["markets"]] == [None] * 3
 
 
 # ------------------------------------------------------------ static assets

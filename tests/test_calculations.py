@@ -33,12 +33,13 @@ def test_fractional_shares(client, buy):
 # ------------------------------------------------------------- market figures
 
 
-def test_market_value_and_unrealized_use_live_price(client, buy):
-    buy(symbol="AAPL", shares=100, price=100.0, fee=0.0)  # live 200, close 198
+def test_market_value_and_gain_both_use_the_closing_price(client, buy):
+    buy(symbol="AAPL", shares=100, price=100.0, fee=0.0)  # close 198, last trade 200
     l = lot_of(client)
-    assert l["market_value"] == pytest.approx(20000.0, abs=M)
-    assert l["unrealized_gain"] == pytest.approx(10000.0, abs=M)
-    assert l["unrealized_gain_pct"] == pytest.approx(100.0, abs=1e-6)
+    assert l["day_close"] == 198.0
+    assert l["market_value"] == pytest.approx(19800.0, abs=M)
+    assert l["unrealized_gain"] == pytest.approx(9800.0, abs=M)
+    assert l["unrealized_gain_pct"] == pytest.approx(98.0, abs=1e-6)
 
 
 def test_unrealized_gain_is_net_of_purchase_fee(client, buy):
@@ -48,38 +49,33 @@ def test_unrealized_gain_is_net_of_purchase_fee(client, buy):
     assert l["unrealized_gain"] == pytest.approx(-25.0, abs=M)
 
 
-def test_daily_gain_is_close_minus_purchase_price_ignoring_fees(client, buy):
-    """The spec's figure: (daily close - purchase price) x shares held."""
-    buy(symbol="AAPL", shares=100, price=100.0, fee=999.0)  # close 198
-    l = lot_of(client)
-    assert l["close_vs_purchase_per_share"] == pytest.approx(98.0, abs=M)
-    assert l["close_vs_purchase_total"] == pytest.approx(9800.0, abs=M)
-    # ...and it stays internally consistent: per-share x shares held == total
-    assert l["close_vs_purchase_total"] == pytest.approx(
-        l["close_vs_purchase_per_share"] * l["shares_remaining"], abs=1e-6)
-
-
-def test_daily_gain_can_be_a_loss(client, buy):
-    buy(symbol="KO", shares=100, price=60.0)  # close 51
+def test_todays_change_is_close_against_previous_close(client, buy):
+    buy(symbol="KO", shares=100, price=60.0)  # close 51, previous close 52
     l = lot_of(client, "KO")
-    assert l["close_vs_purchase_per_share"] == pytest.approx(-9.0, abs=M)
-    assert l["close_vs_purchase_total"] == pytest.approx(-900.0, abs=M)
+    assert l["day_change_per_share"] == pytest.approx(-1.0, abs=M)
+    assert l["day_change_pct"] == pytest.approx(-100 / 52, abs=1e-6)
+    assert l["day_change_total"] == pytest.approx(-100.0, abs=M)
+    # Overall is measured from the purchase price, not from yesterday.
+    assert l["unrealized_gain"] == pytest.approx(-900.0, abs=M)
 
 
-def test_todays_change_uses_previous_close(client, buy):
-    buy(symbol="KO", shares=100, price=60.0)  # live 50, prev close 52
-    l = lot_of(client, "KO")
-    assert l["day_change_per_share"] == pytest.approx(-2.0, abs=M)
-    assert l["day_change_total"] == pytest.approx(-200.0, abs=M)
+@pytest.mark.parametrize("price,price_date,bought,expected", [
+    (51.0, "2026-12-16", "2024-01-02", -1.0),   # held overnight: against the last close
+    (51.0, "2026-12-16", "2026-12-16", 11.0),   # bought today: against the $40 paid
+    (51.0, "2026-12-16", "2026-12-17", 0.0),    # bought after that price was set
+    (51.0, "2026-12-11", "2024-01-02", 0.0),    # has not traded this session
+    (None, None,         "2024-01-02", None),
+])
+def test_day_change_per_share(app_mod, price, price_date, bought, expected):
+    assert app_mod._day_change(price, 52.0, price_date, "2026-12-16", bought, 40.0) == expected
 
 
 def test_missing_price_degrades_gracefully(client, buy):
     buy(symbol="DEAD", shares=10, price=5.0)
     l = lot_of(client, "DEAD")
-    assert l["live_price"] is None
+    assert l["day_close"] is None
     assert l["market_value"] is None
     assert l["unrealized_gain"] is None
-    assert l["close_vs_purchase_total"] is None
     # Cost figures still work without a quote.
     assert l["total_cost"] == pytest.approx(50.0, abs=M)
 
@@ -149,7 +145,6 @@ def test_closed_lot_has_no_unrealized_exposure(client, buy, sell):
     l = lot_of(client)
     assert l["market_value"] == 0
     assert l["unrealized_gain"] == 0
-    assert l["close_vs_purchase_total"] == 0
 
 
 # ------------------------------------------------------- term classification
@@ -221,6 +216,46 @@ def test_portfolio_totals_reconcile_with_lots(client, buy, sell):
     assert t["total_gain"] == pytest.approx(t["unrealized_gain"] + t["realized_gain"], abs=M)
     assert t["short_term_gain"] + t["long_term_gain"] == pytest.approx(t["realized_gain"], abs=M)
     assert t["fees_paid"] == pytest.approx(5.0 + 1.0, abs=M)
+
+
+def reconciles(x, cost, gain):
+    return x["market_value"] == pytest.approx(x[cost] + x[gain], abs=M)
+
+
+def test_cost_plus_gain_equals_market_value(client, buy, sell):
+    """The sum the owner checks by hand, with everything that used to break it:
+    fees, a partial sale, a sold-out lot, and a stock with no price."""
+    a = buy(symbol="AAPL", shares=100, price=100.0, fee=5.0)
+    b = buy(symbol="MSFT", shares=10, price=250.0)
+    buy(symbol="KO", shares=50, price=60.0)
+    buy(symbol="DEAD", shares=10, price=5.0)
+    sell(a, shares=25, price=180.0, fee=1.0)
+    sell(b, shares=10, price=300.0)
+
+    d = client.get("/api/portfolio").json()
+    assert all(reconciles(l, "open_basis", "unrealized_gain")
+               for l in d["lots"] if l["symbol"] != "DEAD")
+    t = d["totals"]
+    assert reconciles(t, "cost_open", "unrealized_gain")
+    assert t["unpriced"] == ["DEAD"]
+
+
+def test_total_gain_is_gains_minus_losses(client, buy):
+    buy(symbol="AAPL", shares=10, price=98.0)    # close 198: up 1000
+    buy(symbol="KO", shares=10, price=61.0)      # close 51: down 100
+    t = client.get("/api/portfolio").json()["totals"]
+    assert t["unrealized_gains"] == pytest.approx(1000.0, abs=M)
+    assert t["unrealized_losses"] == pytest.approx(-100.0, abs=M)
+    assert t["unrealized_gain"] == pytest.approx(900.0, abs=M)
+    assert (t["lots_up"], t["lots_down"]) == (1, 1)
+
+
+def test_selling_shares_reduces_shares_left_and_market_value(client, buy, sell):
+    lot = buy(symbol="AAPL", shares=100, price=100.0)
+    sell(lot, shares=5, price=150.0)
+    l = lot_of(client)
+    assert l["shares_remaining"] == 95
+    assert l["market_value"] == pytest.approx(95 * 198.0, abs=M)
 
 
 def test_flat_sales_list_matches_nested_sales(client, buy, sell):

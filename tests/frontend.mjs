@@ -59,27 +59,56 @@ const key = (el, k) => el.dispatchEvent(new w.KeyboardEvent("keydown", { key: k,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 console.log("\n--- scorecards & tables ---");
-check("8 scorecards rendered", d.querySelectorAll("#cards .card").length === 8);
-check("Short & Long Term cards present",
-  $("cards").textContent.includes("Short Term Realized") && $("cards").textContent.includes("Long Term Realized"));
+const cents = (text) => Math.round(parseFloat(text.replace(/[^0-9.-]/g, "")) * 100);
+const cardValue = (label) => {
+  const c = [...d.querySelectorAll("#cards .card")].find((x) => x.querySelector(".label").textContent === label);
+  return c ? cents(c.querySelector(".value").textContent) : NaN;
+};
+{
+  const m = [...d.querySelectorAll("#markets .market")];
+  check("the three markets lead the page",
+    m.map((x) => x.querySelector(".label").textContent).join() === "DJIA,S&P 500,NASDAQ");
+  check("each market shows its level and its gain or loss",
+    m.every((x) => /^[\d,]+\.\d\d$/.test(x.querySelector(".value").textContent) &&
+      /[+-][\d,]+\.\d\d \([+-][\d.]+%\)/.test(x.querySelector(".move").textContent)), $("markets").textContent.replace(/\s+/g, " "));
+  check("the markets come before the scorecards",
+    !!($("markets").compareDocumentPosition($("cards")) & w.Node.DOCUMENT_POSITION_FOLLOWING));
+}
+check("5 scorecards rendered", d.querySelectorAll("#cards .card").length === 5);
+check("realized, short/long term and transaction cost cards are gone",
+  !/Realized Gain|Short Term|Long Term|Transaction/.test($("cards").textContent));
+check("unrealized losses are shown", !Number.isNaN(cardValue("Unrealized Losses")));
+check("total gain/loss is gains minus losses",
+  Math.abs(cardValue("Total Gain / Loss") - cardValue("Unrealized Gains") - cardValue("Unrealized Losses")) <= 1);
 
 const hRows = [...d.querySelectorAll("#holdingsBody tr")];
 check("holdings rows rendered", hRows.length === 2, `got ${hRows.length}`);
 const aapl = hRows.find((r) => r.textContent.includes("AAPL"));
 const msft = hRows.find((r) => r.textContent.includes("MSFT"));
-check("broker account shown with last 4", aapl?.textContent.includes("Fidelity Joint Brokerage ...1234"));
+check("broker account is not in the holdings table", !$("holdingsTable").textContent.includes("Fidelity"));
 check("long-term holding tagged Long Term", aapl?.textContent.includes("Long Term"));
 check("open lot has a Sell button", !!aapl?.querySelector("[data-sell]"));
 check("fully-sold lot marked Sold Out", msft?.textContent.includes("Sold Out"));
 check("fully-sold lot has no Sell button", !msft?.querySelector("[data-sell]"));
 check("holdings footer totals row", $("holdingsFoot").textContent.includes("row(s)"));
 {
-  const th = d.querySelector('#holdingsTable th[data-sort="close_vs_purchase_total"]');
-  check("close-vs-buy column is headed Gain/Loss, not Daily Gain/Loss",
-    th?.textContent.replace(/\s+/g, " ").trim() === "Gain/Loss", th?.textContent);
-  const thPs = d.querySelector('#holdingsTable th[data-sort="close_vs_purchase_per_share"]');
-  check("per-share twin is headed Gain/Loss too",
-    thPs?.textContent.replace(/\s+/g, " ").trim() === "Gain/Loss", thPs?.textContent);
+  const heads = [...d.querySelectorAll("#holdingsTable thead tr:not(.colgroups) th")].map((t) => t.innerHTML.replace(/<br>/g, " "));
+  check("holdings columns are the requested ones", heads.join("|") ===
+    "Stock|Buy Date|Shares Bought|Buy Price|Total Cost|Closing Price|Daily Gain/Loss|Overall Gain/Loss %|Overall Gain/Loss $|Market Value|Shares Sold|Shares Left|Realized|Term Today|Actions",
+    heads.join("|"));
+  const at = (row, name) => row.children[heads.indexOf(name)].textContent.trim();
+  check("the closing price shows the stock's move",
+    /\$[\d,.]+\s*[+-]\$[\d,.]+ \([+-][\d.]+%\)/.test(at(aapl, "Closing Price")), at(aapl, "Closing Price"));
+  const foot = $("holdingsFoot").querySelector("tr");
+  check("a total sits under every column", foot.children.length === heads.length);
+  check("no totals for shares bought, sold or left",
+    ["Shares Bought", "Shares Sold", "Shares Left"].every((n) => at(foot, n) === ""));
+  check("cost + overall gain = market value in the totals row",
+    Math.abs(cents(at(foot, "Total Cost")) + cents(at(foot, "Overall Gain/Loss $")) - cents(at(foot, "Market Value"))) <= 1,
+    foot.textContent.replace(/\s+/g, " "));
+  check("the totals row agrees with the scorecards",
+    cents(at(foot, "Market Value")) === cardValue("Market Value") &&
+    cents(at(foot, "Overall Gain/Loss $")) === cardValue("Total Gain / Loss"));
 }
 check("sales rows rendered", d.querySelectorAll("#salesBody tr").length === 2);
 check("sales footer splits short/long", $("salesFoot").textContent.includes("Short") && $("salesFoot").textContent.includes("Long"));
@@ -91,18 +120,22 @@ d.querySelector('.tab[data-tab="holdings"]').click();
 
 $("hShow").value = "open"; fire($("hShow"), "change");
 check("'open only' filter", d.querySelectorAll("#holdingsBody tr").length === 1);
-$("hFilter").value = "fidelity"; fire($("hFilter"), "input");
-check("search filter matches account name", d.querySelectorAll("#holdingsBody tr").length === 1);
+$("hFilter").value = "apple"; fire($("hFilter"), "input");
+check("search filter matches the stock name", d.querySelectorAll("#holdingsBody tr").length === 1);
 $("hFilter").value = "zzzz"; fire($("hFilter"), "input");
 check("search filter with no matches", d.querySelectorAll("#holdingsBody tr").length === 0);
 $("hFilter").value = ""; fire($("hFilter"), "input");
 $("hShow").value = "all"; fire($("hShow"), "change");
 
-d.querySelector('#holdingsTable th[data-sort="stock_name"]').click();
-const first = d.querySelector("#holdingsBody tr")?.textContent.trim().slice(0, 4);
-d.querySelector('#holdingsTable th[data-sort="stock_name"]').click();
-const flipped = d.querySelector("#holdingsBody tr")?.textContent.trim().slice(0, 4);
-check("column sort toggles direction", first !== flipped, `${first} then ${flipped}`);
+{
+  const order = () => [...d.querySelectorAll("#holdingsBody .sym")].map((x) => x.textContent).join();
+  const stock = d.querySelector('#holdingsTable th[data-sort="symbol"]');
+  const seen = [order()];
+  stock.click(); seen.push(order());
+  stock.click(); seen.push(order());
+  check("stocks start A to Z and each click on Stock reverses them",
+    seen.join(" ") === "AAPL,MSFT MSFT,AAPL AAPL,MSFT", seen.join(" "));
+}
 
 console.log("\n--- symbol search box ---");
 const box = $("a_search"), list = $("a_results");
@@ -379,7 +412,7 @@ $("editDlg").close();
 
 console.log("\n--- layout: navigation and hierarchy ---");
 {
-  // Two headline tiles lead; the eight-tile contract is unchanged.
+  // Two headline tiles lead.
   const tiles = [...d.querySelectorAll("#cards .card")];
   check("headline tiles are rendered double-width", d.querySelectorAll("#cards .card-hero").length === 2);
   check("Market Value leads the scorecards", /Market Value/.test(tiles[0]?.textContent));
@@ -392,15 +425,12 @@ console.log("\n--- layout: navigation and hierarchy ---");
   check("holdings tab shows its row count", $("countHoldings").textContent === "2", $("countHoldings").textContent);
   check("sales tab shows its row count", $("countSales").textContent === "2", $("countSales").textContent);
 
-  // Eighteen columns are only readable because they are grouped, and the two
-  // identically-headed Gain/Loss columns are told apart by the group label.
+  // Fifteen columns are only readable because they are grouped.
   const groups = [...d.querySelectorAll("#holdingsTable tr.colgroups th")];
   check("holdings columns are grouped", groups.length === 7, `got ${groups.length}`);
   check("group colspans cover every column",
     groups.reduce((a, th) => a + Number(th.getAttribute("colspan")), 0) ===
       d.querySelectorAll("#holdingsTable thead tr:not(.colgroups) th").length);
-  check("the duplicate Gain/Loss pair sits under a disambiguating group",
-    groups.some((th) => /Close vs\. Buy Price/.test(th.textContent)));
   const salesGroups = [...d.querySelectorAll("#salesTable tr.colgroups th")];
   check("sales columns are grouped too",
     salesGroups.reduce((a, th) => a + Number(th.getAttribute("colspan")), 0) ===
@@ -509,7 +539,7 @@ console.log("\n--- buffering ---");
     w.renderSkeleton();
     const cards = d.querySelectorAll("#cards .card").length;
     const rows = d.querySelectorAll("#holdingsBody tr").length;
-    check("the skeleton keeps the real card count", cards === 8, `got ${cards}`);
+    check("the skeleton keeps the real card count", cards === 5, `got ${cards}`);
     check("the skeleton draws placeholder rows", rows === 5, `got ${rows}`);
     check("placeholder cells span every column",
       d.querySelectorAll("#holdingsBody tr:first-child td").length ===

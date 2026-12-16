@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 let DATA = { lots: [], sales: [], totals: {}, accounts: [] };
-let sortState = { holdings: { key: "purchase_date", dir: -1 }, sales: { key: "sale_date", dir: -1 } };
+let sortState = { holdings: { key: "symbol", dir: 1 }, sales: { key: "sale_date", dir: -1 } };
 
 /* ------------------------------------------------------------ formatting */
 
@@ -204,6 +204,7 @@ async function load(refresh = false) {
   btn.disabled = true;
   btn.textContent = refresh ? "↻ Refreshing…" : btn.textContent;
   if (!firstLoadDone) renderSkeleton();
+  loadMarkets(refresh);
   try {
     DATA = await api(`/api/portfolio${refresh ? "?refresh=true" : ""}`);
     firstLoadDone = true;
@@ -237,7 +238,7 @@ async function load(refresh = false) {
  * with grey boxes would be a downgrade, not feedback.
  */
 function renderSkeleton() {
-  $("cards").innerHTML = Array.from({ length: 8 }, (_, i) =>
+  $("cards").innerHTML = Array.from({ length: 5 }, (_, i) =>
     `<div class="card${i < 2 ? " card-hero" : ""}">
        <div class="label skeleton">Loading</div>
        <div class="value skeleton">$000,000.00</div>
@@ -267,30 +268,64 @@ function render() {
     .join("");
 }
 
+/** "Today" when the latest prices are from today, otherwise the day they are
+    from: on a Sunday the move on screen is Friday's, and should say so. */
+function sessionLabel(iso) {
+  if (!iso || iso === todayISO()) return "Today";
+  return new Date(iso + "T00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+function renderMarkets(markets) {
+  $("markets").innerHTML = markets
+    .map((m) => {
+      const rail = m.change > 0 ? " is-pos" : m.change < 0 ? " is-neg" : "";
+      const level = (v) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const move = m.change == null ? "No price right now"
+        : `${m.change >= 0 ? "+" : "-"}${level(Math.abs(m.change))} (${pct(m.change_pct)})`;
+      return `<div class="market card${rail}" title="${esc(m.full_name)}">
+        <div class="label">${esc(m.name)}</div>
+        <div class="value">${m.value == null ? "—" : level(m.value)}</div>
+        <div class="move ${cls(m.change)}">${move}
+          <span class="when">${m.change == null ? "" : sessionLabel(m.date)}</span></div>
+      </div>`;
+    })
+    .join("");
+}
+
+/** Separate from the portfolio so a slow or missing index never holds it up. */
+async function loadMarkets(refresh = false) {
+  try {
+    renderMarkets((await api(`/api/markets${refresh ? "?refresh=true" : ""}`)).markets);
+  } catch (e) {
+    if (!$("markets").querySelector(".move")) $("markets").innerHTML = "";
+  }
+}
+
 function renderCards() {
   const t = DATA.totals;
-  // The first two tiles are the headline figures and are rendered double-width;
-  // a flat grid of eight equal tiles gives the reader nothing to land on first.
+  const day = sessionLabel(t.session_date);
+  const missing = t.unpriced?.length ? ` · no price for ${esc(t.unpriced.join(", "))}, not counted` : "";
+  // The first two tiles are the headline figures and are rendered wider: a flat
+  // grid of equal tiles gives the reader nothing to land on first.
   const cards = [
-    { label: "Market Value", value: usd(t.market_value), sub: `${t.open_lots || 0} open position(s)`, hero: true, key: true },
     {
-      label: "Unrealized Gain / Loss",
-      value: usdSigned(t.unrealized_gain),
-      sub: t.unrealized_gain_pct != null ? `${pct(t.unrealized_gain_pct)} on ${usd(t.cost_open)} cost` : "",
-      color: cls(t.unrealized_gain),
+      label: "Market Value",
+      value: usd(t.market_value),
+      sub: `${usd(t.cost_open)} invested ${t.unrealized_gain < 0 ? "−" : "+"} ${usd(Math.abs(t.unrealized_gain))} ${t.unrealized_gain < 0 ? "loss" : "gain"}${missing}`,
+      hero: true, key: true,
     },
-    { label: "Today's Change", value: usdSigned(t.day_change_total), sub: "live vs. previous close", color: cls(t.day_change_total) },
-    { label: "Realized Gain / Loss", value: usdSigned(t.realized_gain), sub: `${usd(t.proceeds_total)} total proceeds`, color: cls(t.realized_gain) },
-    { label: "Short Term Realized", value: usdSigned(t.short_term_gain), sub: "held 1 year or less", color: cls(t.short_term_gain) },
-    { label: "Long Term Realized", value: usdSigned(t.long_term_gain), sub: "held more than 1 year", color: cls(t.long_term_gain) },
-    { label: "Total Gain / Loss", value: usdSigned(t.total_gain), sub: "realized + unrealized", color: cls(t.total_gain), hero: true },
-    { label: "Transaction Costs", value: usd(t.fees_paid), sub: "buy + sell fees paid" },
+    {
+      label: "Total Gain / Loss",
+      value: usdSigned(t.unrealized_gain),
+      sub: `gains minus losses${t.unrealized_gain_pct != null ? ` · ${pct(t.unrealized_gain_pct)}` : ""}`,
+      color: cls(t.unrealized_gain), hero: true,
+    },
+    { label: day === "Today" ? "Today's Change" : `Change on ${day}`, value: usdSigned(t.day_change_total), sub: "compared with the previous close", color: cls(t.day_change_total) },
+    { label: "Unrealized Gains", value: usd(t.unrealized_gains), sub: `${t.lots_up} purchase(s) up`, color: cls(t.unrealized_gains) },
+    { label: "Unrealized Losses", value: usd(t.unrealized_losses), sub: `${t.lots_down} purchase(s) down`, color: cls(t.unrealized_losses) },
   ];
-  // Total Gain / Loss is the second headline, so lift it out of position 7.
-  const hero = cards.filter((c) => c.hero);
-  const rest = cards.filter((c) => !c.hero);
 
-  $("cards").innerHTML = [...hero, ...rest]
+  $("cards").innerHTML = cards
     .map((c) => {
       const rail = c.key ? " is-key" : c.color === "pos" ? " is-pos" : c.color === "neg" ? " is-neg" : "";
       return `<div class="card${c.hero ? " card-hero" : ""}${rail}">
@@ -327,36 +362,38 @@ function renderHoldings() {
     if (show === "open" && l.is_closed) return false;
     if (show === "closed" && !l.is_closed) return false;
     if (!q) return true;
-    return `${l.symbol} ${l.stock_name} ${l.account_label} ${l.notes}`.toLowerCase().includes(q);
+    return `${l.symbol} ${l.stock_name} ${l.notes}`.toLowerCase().includes(q);
   });
   rows = sortRows(rows, sortState.holdings);
 
   $("holdingsEmpty").hidden = DATA.lots.length > 0;
   $("holdingsTable").parentElement.hidden = DATA.lots.length === 0;
 
+  $("dayGroup").textContent = sessionLabel(DATA.totals.session_date);
   $("holdingsBody").innerHTML = rows
     .map((l) => {
       const priceCell =
-        l.live_price == null
+        l.day_close == null
           ? `<span class="muted" title="${esc(l.quote_error || "no data")}">n/a</span>`
-          : usd(l.live_price) + (l.quote_stale ? ' <span class="muted" title="cached">*</span>' : "");
+          : usd(l.day_close) + (l.quote_stale ? ' <span class="muted" title="cached">*</span>' : "");
+      const move = l.day_change_per_share;
+      // A sold-out row has nothing left to gain or lose; a dash says that
+      // better than a column of zeros.
+      const held = (v, show) => (l.is_closed ? "—" : show(v));
+      const tone = (v) => (l.is_closed ? "muted" : cls(v));
       return `<tr class="${l.is_closed ? "closed" : ""}">
         <td class="ta-l"><span class="sym">${esc(l.symbol)}</span><br><span class="name">${esc(l.stock_name)}</span></td>
-        <td class="ta-l">${esc(l.account_label)}</td>
         <td>${prettyDate(l.purchase_date)}</td>
         <td>${num(l.shares)}</td>
         <td>${usd(l.price)}</td>
-        <td>${usd(l.fee)}</td>
-        <td>${usd(l.total_cost)}</td>
-        <td>${priceCell}</td>
-        <td>${usd(l.day_close)}</td>
-        <td class="${cls(l.close_vs_purchase_per_share)}">${usdSigned(l.close_vs_purchase_per_share)}</td>
-        <td class="${cls(l.close_vs_purchase_total)}">${usdSigned(l.close_vs_purchase_total)}</td>
+        <td>${usd(l.open_basis)}${l.shares_sold ? `<div class="name">of ${usd(l.total_cost)} paid</div>` : ""}</td>
+        <td>${priceCell}${move == null ? "" : `<div class="move ${cls(move)}">${usdSigned(move)} (${pct(l.day_change_pct)})</div>`}</td>
+        <td class="${tone(l.day_change_total)}">${held(l.day_change_total, usdSigned)}</td>
+        <td class="${tone(l.unrealized_gain_pct)}">${held(l.unrealized_gain_pct, (v) => pct(v) || "—")}</td>
+        <td class="${tone(l.unrealized_gain)}">${held(l.unrealized_gain, usdSigned)}</td>
+        <td>${usd(l.market_value)}</td>
         <td>${l.shares_sold ? `<a href="#" class="btn-ghost" data-sales="${l.id}">${num(l.shares_sold)}</a>` : "0"}</td>
         <td><strong>${num(l.shares_remaining)}</strong></td>
-        <td>${usd(l.market_value)}</td>
-        <td class="${cls(l.unrealized_gain)}">${usdSigned(l.unrealized_gain)}
-          <div class="name">${pct(l.unrealized_gain_pct)}</div></td>
         <td class="${cls(l.realized_gain)}">${l.shares_sold ? usdSigned(l.realized_gain) : "—"}</td>
         <td>${
           l.is_closed
@@ -372,20 +409,27 @@ function renderHoldings() {
     })
     .join("");
 
-  const sum = (f) => rows.reduce((a, r) => a + (f(r) || 0), 0);
+  // Total cost + overall gain must equal market value, so a stock with no price
+  // is left out of all three rather than counted in one of them.
+  const priced = rows.filter((r) => r.market_value != null);
+  const sum = (f) => priced.reduce((a, r) => a + (f(r) || 0), 0);
+  const cost = sum((r) => r.open_basis);
+  const gain = sum((r) => r.unrealized_gain);
+  const dayTotal = sum((r) => r.day_change_total);
+  const realized = rows.reduce((a, r) => a + r.realized_gain, 0);
+  const skipped = rows.length - priced.length;
   $("holdingsFoot").innerHTML = rows.length
     ? `<tr>
-        <td class="ta-l">${rows.length} row(s)</td><td></td><td></td>
-        <td>${num(sum((r) => r.shares))}</td><td></td>
-        <td>${usd(sum((r) => r.fee))}</td>
-        <td>${usd(sum((r) => r.total_cost))}</td>
+        <td class="ta-l">${rows.length} row(s)${skipped ? `<div class="name">${skipped} with no price, not counted</div>` : ""}</td>
         <td></td><td></td><td></td>
-        <td class="${cls(sum((r) => r.close_vs_purchase_total))}">${usdSigned(sum((r) => r.close_vs_purchase_total))}</td>
-        <td>${num(sum((r) => r.shares_sold))}</td>
-        <td>${num(sum((r) => r.shares_remaining))}</td>
+        <td>${usd(cost)}</td>
+        <td></td>
+        <td class="${cls(dayTotal)}">${usdSigned(dayTotal)}</td>
+        <td class="${cls(gain)}">${cost ? pct((gain / cost) * 100) : ""}</td>
+        <td class="${cls(gain)}">${usdSigned(gain)}</td>
         <td>${usd(sum((r) => r.market_value))}</td>
-        <td class="${cls(sum((r) => r.unrealized_gain))}">${usdSigned(sum((r) => r.unrealized_gain))}</td>
-        <td class="${cls(sum((r) => r.realized_gain))}">${usdSigned(sum((r) => r.realized_gain))}</td>
+        <td></td><td></td>
+        <td class="${cls(realized)}">${usdSigned(realized)}</td>
         <td></td><td></td>
       </tr>`
     : "";
@@ -780,7 +824,7 @@ function openSell(lot) {
   $("s_sale_date").min = lot.purchase_date;
   $("s_shares").value = lot.shares_remaining;
   $("s_shares").max = lot.shares_remaining;
-  $("s_price").value = lot.live_price != null ? lot.live_price.toFixed(2) : "";
+  $("s_price").value = lot.day_close != null ? lot.day_close.toFixed(2) : "";
   $("s_fee").value = 0;
   $("s_notes").value = "";
   $("s_avail").textContent = `${num(lot.shares_remaining)} shares available (bought ${prettyDate(lot.purchase_date)} at ${usd(lot.price)})`;
@@ -907,10 +951,10 @@ function editReadout() {
     parts.push(`<b class="neg">Only ${num(shares)} shares, but ${num(sold)} are already sold.</b>`);
   } else {
     if (sold > 0) parts.push(`${num(sold)} sold, <b>${num(+remaining.toFixed(6))}</b> would remain`);
-    // Unrealized gain on what is still held, at the live price.
-    if (editLot.live_price != null && remaining > 1e-9) {
-      const unreal = editLot.live_price * remaining - perShare * remaining;
-      parts.push(`At today's ${usd(editLot.live_price)}, the ${num(+remaining.toFixed(6))} shares held ` +
+    // Unrealized gain on what is still held, at the latest closing price.
+    if (editLot.day_close != null && remaining > 1e-9) {
+      const unreal = editLot.day_close * remaining - perShare * remaining;
+      parts.push(`At today's ${usd(editLot.day_close)}, the ${num(+remaining.toFixed(6))} shares held ` +
         `would show <b class="${cls(unreal)}">${usdSigned(unreal)}</b>`);
     }
   }

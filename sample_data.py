@@ -148,7 +148,7 @@ def cmd_list() -> int:
           f"{'PRICE':>10}{'VALUE':>13}{'GAIN/LOSS':>14}  TERM")
     print("-" * 126)
     for l in d["lots"]:
-        px = f"${l['live_price']:,.2f}" if l["live_price"] is not None else "n/a"
+        px = f"${l['day_close']:,.2f}" if l["day_close"] is not None else "n/a"
         val = f"${l['market_value']:,.2f}" if l["market_value"] is not None else "—"
         # A closed lot has no unrealized exposure left, so show what it actually
         # made when it was sold.

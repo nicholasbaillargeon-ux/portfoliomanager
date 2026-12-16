@@ -68,20 +68,21 @@ purchase date and cost — which is what the tax rules actually care about.
 | --- | --- |
 | Stock name | "Stock" column (under the symbol) — searchable by name when adding |
 | Stock symbol | "Stock" column, bold |
-| Broker trading account (e.g. *Fidelity Joint Brokerage ...4821*) | "Broker Account" column — broker name + last 4 digits |
+| How the overall market is doing | DJIA, S&P 500 and NASDAQ across the top: the level, and the points gained or lost |
+| Broker trading account (e.g. *Fidelity Joint Brokerage ...4821*) | optional — kept with the purchase, shown on the Sales tab |
 | Stock purchase date | "Buy Date" |
 | Number of shares purchased | "Shares Bought" |
 | Stock purchase price | "Buy Price" |
-| Stock transaction cost $$ | "Trans. Cost" (added into your cost basis) |
-| Real-time stock price (Yahoo Finance) | "Real-Time Price" — refreshes automatically every minute |
-| Daily closing price (Yahoo Finance) | "Daily Close" |
-| Daily close − purchase price = gain/loss | the two "Gain/Loss" columns — per share, then whole position |
+| Stock transaction cost $$ | optional — included in "Total Cost"; sale costs show on the Sales tab |
+| Stock price, and how it is doing today | "Closing Price", with the move per share beneath it — refreshes every minute |
+| Gain/loss today, in dollars | "Daily Gain/Loss" |
+| Gain/loss since the purchase | "Overall Gain/Loss %" and "Overall Gain/Loss $" |
 | Stock sale date | Sales tab, "Sale Date" |
 | Stock sale price | Sales tab, "Sale Price" |
 | Number of shares sold | "Shares Sold" |
 | Number of shares remaining | "Shares Left" (reaches 0 when fully sold) |
 | Total sale proceeds $$ | Sales tab, "Total Proceeds" (after the sale fee) |
-| Stock gain / (loss) | "Unrealized Gain/Loss" while held, "Realized Gain/Loss" once sold |
+| Stock gain / (loss) | "Overall Gain/Loss" while held, "Realized" once sold |
 | Short Term (held ≤ 1 year) / Long Term (held > 1 year) | "Short / Long Term" pill on every sale, plus "Term Today" showing what a sale *today* would be |
 | *(added)* Portfolio value over time | **📈 Value Over Time** tab — daily chart against money invested |
 
@@ -226,16 +227,17 @@ Sales tab, and the value-over-time chart.
 ### Finding your way around
 - **Tabs** carry a count, so you can see how many purchases and sales there are
   before opening a section. Arrow keys move between tabs once one is focused.
-- **Column groups** head the table. The Holdings table is eighteen columns wide;
+- **Column groups** head the table. The Holdings table is fifteen columns wide;
   the grey strip above the column names says what each run of columns is about
-  (*The Purchase*, *Price Now*, *Close vs. Buy Price*, *Position Today*,
-  *Gain / Loss*). Two columns are both headed **Gain/Loss** on purpose — the group
-  label above them is what tells them apart.
+  (*The Purchase*, *Today*, *Since You Bought It*, *Shares*, *Sales & Taxes*).
+  When the market has not opened yet today, *Today* names the day the prices are
+  from instead.
 - **The Stock column stays put** when you scroll sideways, so you never lose track
   of which row you are reading. The column names stay put when you scroll down.
-- Click any column heading to sort by it; click again to reverse. An arrow marks
-  the column currently sorted.
-- The search box filters by stock, symbol, or account.
+- Stocks start in A to Z order; click **Stock** to reverse them. Click any other
+  column heading to sort by it, and again to reverse. An arrow marks the column
+  currently sorted.
+- The search box filters by stock name or symbol.
 - The Sales tab filters by year and by Short/Long Term — handy at tax time.
 - **⤓ CSV** downloads the table as a spreadsheet file (opens in Excel).
 - `Ctrl-P` prints a clean copy with the buttons hidden.
@@ -260,8 +262,8 @@ also dashed, so the two are never told apart by colour alone.
 
 | Number | Source | Adjusted? |
 | --- | --- | --- |
-| **Real-Time Price** | Yahoo Finance last traded price | no — the live price |
-| **Daily Close** | Yahoo Finance most recent daily close | no |
+| **Closing Price** | Yahoo Finance most recent daily close; while the market is open, the current price | no |
+| **Daily Gain/Loss** and the three markets | that price against the official close before it | no |
 | **Purchase price** auto-filled from your purchase date | Yahoo Finance close on that day | **no** — the raw price actually traded, matching your brokerage statement |
 | **Value Over Time** chart | Yahoo Finance daily closes | **yes** — split & dividend adjusted, so the line stays continuous |
 
@@ -284,10 +286,15 @@ changes, so those lookups are cached for an hour.
 - **Cost per share** = total cost ÷ shares. Used to split the basis on partial sales.
 - **Total sale proceeds** = (shares sold × sale price) − sale transaction cost.
 - **Realized gain/loss** = proceeds − cost basis of just the shares sold.
-- **Unrealized gain/loss** = (real-time price × shares still held) − their cost basis.
-- **Gain/Loss** = (daily closing price − purchase price) × shares still held.
-  This is the plain price-vs-price comparison you asked for, so it ignores fees;
-  the fee-inclusive number is the Unrealized column right next to it.
+- **Market value** = closing price × shares still held.
+- **Overall gain/loss** = market value − the cost basis of the shares still held. So
+  **Total Cost + Overall Gain/Loss = Market Value**, on every row and in the totals.
+  A stock with no price is left out of all three totals, and the page says so.
+- **Total gain/loss** = unrealized gains − unrealized losses: up $1,000 on some
+  stocks and down $100 on others is $900. Gains on shares already sold are on the
+  Sales tab.
+- **Daily gain/loss** = (closing price − previous close) × shares still held. For
+  shares bought that same day it starts from the price you paid.
 - **Short Term / Long Term** — held **more than 365 days** counts as Long Term,
   measured from purchase date to sale date. Anything else is Short Term.
 
@@ -338,7 +345,7 @@ uv run python tests/bench.py --lots 500
 `run_all.sh` spins up a scratch server on port 8102 with a throwaway database, so it
 never touches the live app or `portfolio.db`.
 
-**245 checks:** 154 backend (pytest) + 91 front-end (jsdom driving the real
+**331 checks:** 165 backend (pytest) + 166 front-end (jsdom driving the real
 `app.js`). Covered: cost basis and fee handling, partial sales, short/long-term
 boundaries at 364 / 365 / 366 days, portfolio totals reconciliation, every
 validation and guard rail, CSV exports, concurrent read/write safety, restart

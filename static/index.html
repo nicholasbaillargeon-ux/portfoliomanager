@@ -102,6 +102,9 @@
 
 <div class="wrap">
 
+  <!-- ================================================ overall market -->
+  <section class="markets" id="markets" aria-label="How the overall market is doing"></section>
+
   <!-- ===================================================== scorecards -->
   <div class="cards" id="cards"></div>
 
@@ -174,8 +177,8 @@
       <div class="toolbar-group">
         <label class="search-field">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.4 15.4 4.1 4.1"/></svg>
-          <input type="search" id="hFilter" placeholder="Search stock or account…"
-                 aria-label="Search stock or account">
+          <input type="search" id="hFilter" placeholder="Search stock…"
+                 aria-label="Search stock">
         </label>
         <select id="hShow" aria-label="Which positions to show">
           <option value="all">Show all</option>
@@ -226,34 +229,29 @@
     <div class="table-scroll">
       <table id="holdingsTable">
         <thead>
-          <!-- Tier one: what the columns below are about. Two columns are both
-               headed "Gain/Loss" on purpose (the close-vs-buy pair the owner
-               asked for); the group label is what tells them apart. -->
+          <!-- Tier one: what the columns below are about. -->
           <tr class="colgroups">
-            <th colspan="2" class="g-edge" scope="colgroup">Stock</th>
-            <th colspan="5" class="g-edge" scope="colgroup">The Purchase</th>
-            <th colspan="2" class="g-edge" scope="colgroup">Price Now</th>
-            <th colspan="2" class="g-edge" scope="colgroup">Close vs. Buy Price</th>
-            <th colspan="3" class="g-edge" scope="colgroup">Position Today</th>
-            <th colspan="3" class="g-edge" scope="colgroup">Gain / Loss</th>
+            <th colspan="1" class="g-edge" scope="colgroup"><span class="sr-only">Stock</span></th>
+            <th colspan="4" class="g-edge" scope="colgroup">The Purchase</th>
+            <th colspan="2" class="g-edge" scope="colgroup" id="dayGroup">Today</th>
+            <th colspan="3" class="g-edge" scope="colgroup">Since You Bought It</th>
+            <th colspan="2" class="g-edge" scope="colgroup">Shares</th>
+            <th colspan="2" class="g-edge" scope="colgroup">Sales &amp; Taxes</th>
             <th colspan="1" scope="colgroup"><span class="sr-only">Actions</span></th>
           </tr>
           <tr>
-            <th data-sort="stock_name">Stock</th>
-            <th data-sort="account_label">Broker Account</th>
+            <th data-sort="symbol" title="Click to reverse the order">Stock</th>
             <th data-sort="purchase_date">Buy Date</th>
             <th data-sort="shares">Shares<br>Bought</th>
             <th data-sort="price">Buy<br>Price</th>
-            <th data-sort="fee">Trans.<br>Cost</th>
-            <th data-sort="total_cost">Total<br>Cost</th>
-            <th data-sort="live_price">Real-Time<br>Price</th>
-            <th data-sort="day_close">Daily<br>Close</th>
-            <th data-sort="close_vs_purchase_per_share">Gain/Loss</th>
-            <th data-sort="close_vs_purchase_total">Gain/Loss</th>
+            <th data-sort="open_basis" title="What you paid for the shares you still own">Total<br>Cost</th>
+            <th data-sort="day_close">Closing<br>Price</th>
+            <th data-sort="day_change_total">Daily<br>Gain/Loss</th>
+            <th data-sort="unrealized_gain_pct">Overall<br>Gain/Loss %</th>
+            <th data-sort="unrealized_gain">Overall<br>Gain/Loss $</th>
+            <th data-sort="market_value">Market<br>Value</th>
             <th data-sort="shares_sold">Shares<br>Sold</th>
             <th data-sort="shares_remaining">Shares<br>Left</th>
-            <th data-sort="market_value">Market<br>Value</th>
-            <th data-sort="unrealized_gain">Unrealized</th>
             <th data-sort="realized_gain">Realized</th>
             <th data-sort="term_if_sold_today">Term<br>Today</th>
             <th class="no-sort">Actions</th>
