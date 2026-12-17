@@ -194,7 +194,7 @@ def test_holdings_csv_has_every_requested_column(client, buy, sell):
     for gone in ["Broker Account", "Transaction Cost", "Real-Time Price"]:
         assert gone not in row
     for col in ["Stock Name", "Symbol", "Purchase Date",
-                "Shares Purchased", "Purchase Price", "Closing Price",
+                "Shares Purchased", "Purchase Price", "Current Price",
                 "Daily Gain/Loss", "Overall Gain/Loss %", "Overall Gain/Loss", "Shares Sold",
                 "Shares Remaining", "Total Sale Proceeds", "Realized Gain/Loss",
                 "Short Term Gain/Loss", "Long Term Gain/Loss"]:

@@ -74,7 +74,7 @@ purchase date and cost — which is what the tax rules actually care about.
 | Number of shares purchased | "Shares Bought" |
 | Stock purchase price | "Buy Price" |
 | Stock transaction cost $$ | optional — included in "Total Cost"; sale costs show on the Sales tab |
-| Stock price, and how it is doing today | "Closing Price", with the move per share beneath it — refreshes every minute |
+| Stock price, and how it is doing today | "Current Price", with the move per share beneath it — refreshes every minute |
 | Gain/loss today, in dollars | "Daily Gain/Loss" |
 | Gain/loss since the purchase | "Overall Gain/Loss %" and "Overall Gain/Loss $" |
 | Stock sale date | Sales tab, "Sale Date" |
@@ -262,7 +262,7 @@ also dashed, so the two are never told apart by colour alone.
 
 | Number | Source | Adjusted? |
 | --- | --- | --- |
-| **Closing Price** | Yahoo Finance most recent daily close; while the market is open, the current price | no |
+| **Current Price** | Yahoo Finance most recent daily close; while the market is open, the current price | no |
 | **Daily Gain/Loss** and the three markets | that price against the official close before it | no |
 | **Purchase price** auto-filled from your purchase date | Yahoo Finance close on that day | **no** — the raw price actually traded, matching your brokerage statement |
 | **Value Over Time** chart | Yahoo Finance daily closes | **yes** — split & dividend adjusted, so the line stays continuous |

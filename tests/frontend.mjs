@@ -94,11 +94,11 @@ check("holdings footer totals row", $("holdingsFoot").textContent.includes("row(
 {
   const heads = [...d.querySelectorAll("#holdingsTable thead tr:not(.colgroups) th")].map((t) => t.innerHTML.replace(/<br>/g, " "));
   check("holdings columns are the requested ones", heads.join("|") ===
-    "Stock|Buy Date|Shares Bought|Buy Price|Total Cost|Closing Price|Daily Gain/Loss|Overall Gain/Loss %|Overall Gain/Loss $|Market Value|Shares Sold|Shares Left|Realized|Term Today|Actions",
+    "Stock|Buy Date|Shares Bought|Buy Price|Total Cost|Current Price|Daily Gain/Loss|Overall Gain/Loss %|Overall Gain/Loss $|Market Value|Shares Sold|Shares Left|Realized|Term Today|Actions",
     heads.join("|"));
   const at = (row, name) => row.children[heads.indexOf(name)].textContent.trim();
-  check("the closing price shows the stock's move",
-    /\$[\d,.]+\s*[+-]\$[\d,.]+ \([+-][\d.]+%\)/.test(at(aapl, "Closing Price")), at(aapl, "Closing Price"));
+  check("the current price shows the stock's move",
+    /\$[\d,.]+\s*[+-]\$[\d,.]+ \([+-][\d.]+%\)/.test(at(aapl, "Current Price")), at(aapl, "Current Price"));
   const foot = $("holdingsFoot").querySelector("tr");
   check("a total sits under every column", foot.children.length === heads.length);
   check("no totals for shares bought, sold or left",

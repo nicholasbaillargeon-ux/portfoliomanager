@@ -1299,7 +1299,7 @@ CSV_COLUMNS = [
     ("shares", "Shares Purchased"),
     ("price", "Purchase Price"),
     ("open_basis", "Total Cost (shares still held)"),
-    ("day_close", "Closing Price"),
+    ("day_close", "Current Price"),
     ("day_change_per_share", "Daily Gain/Loss (per share)"),
     ("day_change_total", "Daily Gain/Loss"),
     ("unrealized_gain_pct", "Overall Gain/Loss %"),
