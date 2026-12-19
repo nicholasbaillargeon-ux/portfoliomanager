@@ -127,6 +127,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16l-1.4 12.2a2 2 0 0 1-2 1.8H7.4a2 2 0 0 1-2-1.8L4 7Z"/><path d="M9 7V5.5A3 3 0 0 1 15 5.5V7"/></svg>
       Sales &amp; Taxes <span class="tab-count" id="countSales"></span>
     </button>
+    <button class="tab" role="tab" data-tab="gains" aria-selected="false" aria-controls="tab-gains">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7M9 8h3"/></svg>
+      Capital Gains <span class="tab-count" id="countGains"></span>
+    </button>
     <button class="tab" role="tab" data-tab="add" aria-selected="false" aria-controls="tab-add">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       Add a Purchase
@@ -194,7 +198,11 @@
 
       <div class="spacer"></div>
 
-      <div class="toolbar-group">
+      <div class="toolbar-group no-print">
+        <button type="button" class="btn-sm btn-icon" data-print title="Print this list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>
+          Print
+        </button>
         <a class="btn btn-sm btn-icon" href="api/export?what=holdings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
           CSV
@@ -294,7 +302,11 @@
         <select id="sYear" aria-label="Filter by year"><option value="all">All years</option></select>
       </div>
       <div class="spacer"></div>
-      <div class="toolbar-group">
+      <div class="toolbar-group no-print">
+        <button type="button" class="btn-sm btn-icon" data-print title="Print this list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>
+          Print
+        </button>
         <a class="btn btn-sm btn-icon" href="api/export?what=sales">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
           CSV
@@ -339,6 +351,54 @@
       </div>
       <p><strong>No sales recorded yet.</strong></p>
       <p>On the Holdings tab, click <em>Sell</em> next to a stock to record a sale.</p>
+    </div>
+  </section>
+
+  <!-- ================================================= capital gains -->
+  <!-- One tax year of sales, laid out like a broker's gains statement: each
+       column holds the buy figure above the sell figure. Built from the sales
+       recorded on the Holdings tab, which carry the purchase details with them. -->
+  <section class="panel" id="tab-gains" role="tabpanel" hidden>
+    <h2 id="gainsTitle">Capital Gains/Losses</h2>
+
+    <div class="toolbar no-print">
+      <div class="toolbar-group">
+        <select id="gYear" aria-label="Tax year"></select>
+      </div>
+      <div class="spacer"></div>
+      <div class="toolbar-group">
+        <button type="button" class="btn-sm btn-icon" data-print id="gainsPrint" title="Print this year's report">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>
+          Print
+        </button>
+      </div>
+    </div>
+
+    <p class="print-only print-stamp" id="gainsStamp"></p>
+
+    <div class="table-scroll">
+      <table id="gainsTable">
+        <thead>
+          <tr>
+            <th class="no-sort ta-l">Stock<br>Symbol</th>
+            <th class="no-sort">Date<span class="th-pair">Buy<br>Sell</span></th>
+            <th class="no-sort">Price<span class="th-pair">Buy<br>Sell</span></th>
+            <th class="no-sort">Cost Basis<span class="th-pair">Sale Proceeds</span></th>
+            <th class="no-sort">Gain<span class="th-pair">(Loss)</span></th>
+            <th class="no-sort">ST<span class="th-pair">LT</span></th>
+            <th class="no-sort no-print"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="gainsBody"></tbody>
+        <tfoot id="gainsFoot"></tfoot>
+      </table>
+    </div>
+    <div class="empty" id="gainsEmpty" hidden>
+      <div class="empty-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7M9 8h3"/></svg>
+      </div>
+      <p><strong id="gainsEmptyTitle">No sales yet this year.</strong></p>
+      <p>When you sell shares on the Holdings tab, the sale shows up here with its purchase details.</p>
     </div>
   </section>
 
@@ -505,6 +565,46 @@
     </div>
     <div class="dlg-foot">
       <button type="button" class="btn-danger" id="editDelete">Delete This Purchase</button>
+      <span style="flex:1"></span>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="btn-primary">Save Changes</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="saleEditDlg">
+  <form method="dialog" id="saleEditForm">
+    <h3 id="saleEditTitle">Change a Sale</h3>
+    <div class="dlg-body">
+      <p class="note" id="saleEditBuy"></p>
+      <div class="grid">
+        <div class="field">
+          <label for="se_sale_date">Sale Date *</label>
+          <input id="se_sale_date" type="date" required>
+        </div>
+        <div class="field">
+          <label for="se_shares">Number of Shares Sold *</label>
+          <input id="se_shares" type="number" step="any" min="0.000001" required>
+          <span class="hint" id="se_avail"></span>
+        </div>
+        <div class="field">
+          <label for="se_price">Sale Price per Share *</label>
+          <input id="se_price" type="number" step="any" min="0" required>
+        </div>
+        <div class="field">
+          <label for="se_fee">Transaction Cost ($)</label>
+          <input id="se_fee" type="number" step="any" min="0">
+        </div>
+        <div class="field span-all">
+          <label for="se_notes">Notes</label>
+          <input id="se_notes" placeholder="Optional">
+        </div>
+      </div>
+      <div class="readout" id="saleEditReadout"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn-danger" id="saleEditDelete">Delete This Sale</button>
+      <button type="button" id="saleEditLot" title="Change the buy date or price">Change the Purchase…</button>
       <span style="flex:1"></span>
       <button type="button" data-close>Cancel</button>
       <button type="submit" class="btn-primary">Save Changes</button>

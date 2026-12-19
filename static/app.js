@@ -263,6 +263,7 @@ function render() {
   renderTabCounts();
   renderHoldings();
   renderSales();
+  renderGains();
   const dl = $("brokerList");
   dl.innerHTML = [...new Set(DATA.lots.map((l) => l.broker).filter(Boolean))]
     .map((b) => `<option value="${esc(b)}">`)
@@ -274,6 +275,12 @@ function render() {
 function sessionLabel(iso) {
   if (!iso || iso === todayISO()) return "Today";
   return new Date(iso + "T00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** "Today", or the trading day written out in full: "Friday, Dec 18". */
+function dayLongLabel(iso) {
+  if (!iso || iso === todayISO()) return "Today";
+  return new Date(iso + "T00:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
 }
 
 function renderMarkets(markets) {
@@ -321,7 +328,8 @@ function renderCards() {
       sub: `gains minus losses${t.unrealized_gain_pct != null ? ` · ${pct(t.unrealized_gain_pct)}` : ""}`,
       color: cls(t.unrealized_gain), hero: true,
     },
-    { label: day === "Today" ? "Today's Change" : `Change on ${day}`, value: usdSigned(t.day_change_total), sub: "compared with the previous close", color: cls(t.day_change_total) },
+    // The day's net result: every holding's gain that day minus every loss.
+    { label: dayLongLabel(t.session_date), value: usdSigned(t.day_change_total), color: cls(t.day_change_total) },
     { label: "Unrealized Gains", value: usd(t.unrealized_gains), sub: `${t.lots_up} purchase(s) up`, color: cls(t.unrealized_gains) },
     { label: "Unrealized Losses", value: usd(t.unrealized_losses), sub: `${t.lots_down} purchase(s) down`, color: cls(t.unrealized_losses) },
   ];
@@ -380,6 +388,7 @@ function renderTabCounts() {
   const set = (id, n) => { const el = $(id); if (el) el.textContent = n ? String(n) : ""; };
   set("countHoldings", DATA.lots.length);
   set("countSales", DATA.sales.length);
+  set("countGains", DATA.sales.filter((s) => s.sale_date.startsWith(gainsYear())).length);
 }
 
 function sortRows(rows, state) {
@@ -535,6 +544,92 @@ function renderSales() {
     : "";
 }
 
+/* -------------------------------------------------------- capital gains */
+
+/* One tax year of sales, starting with 2026: the year the app began keeping
+   them. Each row is a recorded sale, carrying its purchase's date and price, so
+   selling shares on the Holdings tab is all it takes to fill this in. */
+
+const GAINS_FIRST_YEAR = 2026;
+
+/** Accounting style for a tax report: losses in parentheses. */
+const usdAcct = (v) =>
+  v === null || v === undefined || Number.isNaN(v) ? "—" : v < 0 ? `(${usd(-v)})` : usd(v);
+
+function gainsYears() {
+  const now = Math.max(GAINS_FIRST_YEAR, +todayISO().slice(0, 4));
+  const ys = new Set([String(now)]);
+  for (const s of DATA?.sales || []) {
+    const y = s.sale_date.slice(0, 4);
+    if (+y >= GAINS_FIRST_YEAR) ys.add(y);
+  }
+  return [...ys].sort().reverse();
+}
+
+/** The year picked in the report, defaulting to this year. */
+function gainsYear() {
+  const v = $("gYear").value;
+  return v || String(Math.max(GAINS_FIRST_YEAR, +todayISO().slice(0, 4)));
+}
+
+function renderGains() {
+  const years = gainsYears();
+  const sel = $("gYear");
+  if (sel.dataset.years !== years.join(",")) {
+    const keep = sel.value;
+    sel.dataset.years = years.join(",");
+    sel.innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join("");
+    sel.value = years.includes(keep) ? keep : years[0];
+  }
+  const year = sel.value;
+  $("gainsTitle").textContent = `${year} Capital Gains/Losses`;
+  $("gainsStamp").textContent = `Printed ${prettyDate(todayISO())}`;
+
+  const rows = DATA.sales
+    .filter((s) => s.sale_date.startsWith(year))
+    .sort((a, b) => a.sale_date.localeCompare(b.sale_date) || a.symbol.localeCompare(b.symbol) || a.id - b.id);
+
+  $("gainsEmpty").hidden = rows.length > 0;
+  $("gainsEmptyTitle").textContent = `No sales in ${year} yet.`;
+  $("gainsTable").parentElement.hidden = rows.length === 0;
+
+  const pair = (a, b) => `<div>${a}</div><div>${b}</div>`;
+  $("gainsBody").innerHTML = rows
+    .map((s) => {
+      const t = s.term === "Long Term" ? "LT" : "ST";
+      return `<tr>
+        <td class="ta-l"><span class="sym">${esc(s.symbol)}</span><div class="name">${num(s.shares_sold)} sh</div></td>
+        <td class="pair">${pair(prettyDate(s.purchase_date), prettyDate(s.sale_date))}</td>
+        <td class="pair">${pair(usd(s.purchase_price), usd(s.sale_price))}</td>
+        <td class="pair">${pair(usd(s.cost_basis), usd(s.proceeds))}</td>
+        <td class="${cls(s.gain)}">${usdAcct(s.gain)}</td>
+        <td><span class="pill ${t === "LT" ? "pill-long" : "pill-short"}" title="${s.term}">${t}</span></td>
+        <td class="no-print actions">
+          <button class="btn-sm" data-editsale="${s.id}">Change</button>
+          <button class="btn-sm btn-danger" data-delsale="${s.id}">Delete</button>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  const total = (f, rs = rows) => rs.reduce((a, r) => a + (f(r) || 0), 0);
+  const st = rows.filter((r) => r.term === "Short Term");
+  const lt = rows.filter((r) => r.term === "Long Term");
+  const line = (label, rs, strong) => {
+    const g = total((r) => r.gain, rs);
+    return `<tr${strong ? ' class="grand"' : ""}>
+      <td class="ta-l" colspan="3">${label}</td>
+      <td class="pair">${pair(usd(total((r) => r.cost_basis, rs)), usd(total((r) => r.proceeds, rs)))}</td>
+      <td class="${cls(g)}">${usdAcct(g)}</td>
+      <td></td><td class="no-print"></td>
+    </tr>`;
+  };
+  $("gainsFoot").innerHTML = rows.length
+    ? line(`Short Term (${st.length})`, st) + line(`Long Term (${lt.length})`, lt) +
+      line(`${year} Total · ${rows.length} sale(s)`, rows, true)
+    : "";
+}
+
 /* -------------------------------------------------------------- sorting */
 
 function wireSort(tableId, stateKey, rerender) {
@@ -563,7 +658,7 @@ function wireSort(tableId, stateKey, rerender) {
 
 /* ----------------------------------------------------------------- tabs */
 
-const TABS = ["holdings", "chart", "sales", "add"];
+const TABS = ["holdings", "chart", "sales", "gains", "add"];
 
 const tabButtons = [...document.querySelectorAll(".tab")];
 
@@ -1095,6 +1190,113 @@ $("editDelete").addEventListener("click", async () => {
   } catch (err) {
     toast(err.message, true);
   }
+});
+
+/* ------------------------------------------------------ change a sale */
+
+let editSale = null;
+
+function openSaleEdit(sale) {
+  editSale = sale;
+  const lot = DATA.lots.find((l) => l.id === sale.lot_id);
+  const others = lot ? lot.sales.filter((x) => x.id !== sale.id).reduce((a, x) => a + x.shares_sold, 0) : 0;
+  editSale.available = lot ? +(lot.shares - others).toFixed(6) : sale.shares_sold;
+  editSale.cost_per_share = sale.cost_basis / sale.shares_sold;
+  $("saleEditTitle").textContent = `Change the ${sale.symbol} sale`;
+  $("saleEditBuy").innerHTML =
+    `Bought ${prettyDate(sale.purchase_date)} at <b>${usd(sale.purchase_price)}</b> a share. ` +
+    `To change the buy date or price, use <em>Change the Purchase…</em>.`;
+  $("se_sale_date").value = sale.sale_date;
+  $("se_sale_date").min = sale.purchase_date;
+  $("se_shares").value = sale.shares_sold;
+  $("se_shares").max = editSale.available;
+  $("se_price").value = sale.sale_price;
+  $("se_fee").value = sale.sale_fee;
+  $("se_notes").value = sale.notes || "";
+  $("se_avail").textContent = `Up to ${num(editSale.available)} shares from this purchase`;
+  $("saleEditLot").hidden = !lot;
+  saleEditReadout();
+  $("saleEditDlg").showModal();
+}
+
+function saleEditReadout() {
+  const s = editSale;
+  if (!s) return;
+  const sh = parseFloat($("se_shares").value);
+  const pr = parseFloat($("se_price").value);
+  const fee = parseFloat($("se_fee").value) || 0;
+  const d = $("se_sale_date").value;
+  if (!(sh > 0) || !(pr >= 0) || !d) {
+    $("saleEditReadout").textContent = "Fill in the date, shares and sale price to see the result.";
+    return;
+  }
+  const proceeds = sh * pr - fee;
+  const basis = s.cost_per_share * sh;
+  const gain = proceeds - basis;
+  const days = Math.round((new Date(d + "T00:00") - new Date(s.purchase_date + "T00:00")) / 86400000);
+  const term = days > 365 ? "Long Term" : "Short Term";
+  $("saleEditReadout").innerHTML =
+    `Cost basis <b>${usd(basis)}</b> · Sale proceeds <b>${usd(proceeds)}</b>` +
+    `<br>Gain (loss): <b class="${cls(gain)}">${usdAcct(gain)}</b> · ` +
+    `<span class="pill ${term === "Long Term" ? "pill-long" : "pill-short"}">${term}</span>` +
+    (term !== s.term ? ` <b class="neg">(was ${esc(s.term)})</b>` : "") +
+    (sh > s.available + 1e-9 ? `<br><b class="neg">Only ${num(s.available)} shares are available.</b>` : "") +
+    (days < 0 ? `<br><b class="neg">The sale would be before the purchase.</b>` : "");
+}
+["se_shares", "se_price", "se_fee", "se_sale_date"].forEach((id) => $(id).addEventListener("input", saleEditReadout));
+
+$("saleEditForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    sale_date: $("se_sale_date").value,
+    shares_sold: parseFloat($("se_shares").value),
+    sale_price: parseFloat($("se_price").value),
+    sale_fee: parseFloat($("se_fee").value) || 0,
+    notes: $("se_notes").value.trim(),
+  };
+  try {
+    await api(`/api/sales/${editSale.id}`, { method: "PUT", body: JSON.stringify(body) });
+    $("saleEditDlg").close();
+    toast("Sale updated");
+    CHART.data = null;
+    await load();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("saleEditDelete").addEventListener("click", async () => {
+  const s = editSale;
+  if (!confirm(`Delete the sale of ${s.shares_sold} ${s.symbol} on ${prettyDate(s.sale_date)}?\n\nThe shares go back into the purchase.`)) return;
+  try {
+    await api(`/api/sales/${s.id}`, { method: "DELETE" });
+    $("saleEditDlg").close();
+    toast("Sale deleted");
+    CHART.data = null;
+    await load();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("saleEditLot").addEventListener("click", () => {
+  const lot = DATA.lots.find((l) => l.id === editSale.lot_id);
+  $("saleEditDlg").close();
+  if (lot) openEdit(lot);
+});
+
+/* ------------------------------------------------------------- printing */
+
+/* Print whichever tab is showing (the CSS hides the rest of the page). Always
+   on white: a dark-mode page printed as-is wastes a cartridge. */
+let themeBeforePrint = null;
+window.addEventListener("beforeprint", () => {
+  themeBeforePrint = currentTheme();
+  if (themeBeforePrint === "dark") applyTheme("light");
+});
+window.addEventListener("afterprint", () => {
+  if (themeBeforePrint === "dark") applyTheme("dark");
+  themeBeforePrint = null;
 });
 
 /* --------------------------------------------------- per-lot sales popup */
@@ -1637,12 +1839,17 @@ $("clearGo").addEventListener("click", async () => {
 /* ------------------------------------------------------- event delegation */
 
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-sell],[data-edit],[data-sales],[data-delsale],[data-close]");
+  const t = e.target.closest("[data-sell],[data-edit],[data-sales],[data-delsale],[data-editsale],[data-print],[data-close]");
   if (!t) return;
   if (t.dataset.close !== undefined) {
     t.closest("dialog").close();
     return;
   }
+  if (t.dataset.print !== undefined) {
+    window.print();
+    return;
+  }
+  if (t.dataset.editsale) openSaleEdit(DATA.sales.find((x) => x.id == t.dataset.editsale));
   if (t.dataset.sell) openSell(DATA.lots.find((l) => l.id == t.dataset.sell));
   if (t.dataset.edit) openEdit(DATA.lots.find((l) => l.id == t.dataset.edit));
   if (t.dataset.sales) {
@@ -1695,6 +1902,7 @@ $("hFilter").addEventListener("input", renderHoldings);
 $("hShow").addEventListener("change", renderHoldings);
 $("sTerm").addEventListener("change", renderSales);
 $("sYear").addEventListener("change", renderSales);
+$("gYear").addEventListener("change", () => { renderGains(); renderTabCounts(); });
 wireSort("holdingsTable", "holdings", renderHoldings);
 wireSort("salesTable", "sales", renderSales);
 

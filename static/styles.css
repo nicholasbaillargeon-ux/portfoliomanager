@@ -1073,10 +1073,53 @@ dialog .dlg-foot {
   .skeleton { background: var(--panel-3); }
 }
 
+/* ---------------------------------------------------- capital gains report */
+
+/* Each column holds two figures, buy over sell (cost basis over proceeds). */
+#gainsTable td.pair div + div { margin-top: 3px; }
+#gainsTable td.pair div:first-child { color: var(--muted); }
+#gainsTable th .th-pair {
+  display: block; margin-top: 2px; font-weight: 500; font-size: 0.92em; text-transform: none;
+  letter-spacing: 0;
+}
+#gainsTable td.actions { white-space: nowrap; }
+#gainsTable td.actions .btn-sm + .btn-sm { margin-left: 4px; }
+/* One header row, not two: sit it at the top, not under a missing group row. */
+#gainsTable thead th { top: 0; }
+#gainsTable thead th:nth-child(2) { text-align: left; }
+/* Three totals rows can't all stick to the bottom edge; they'd stack on one
+   another. And the column-2 left-align rule is for dates, not these totals. */
+#gainsTable tfoot td, #gainsTable tfoot td.pair { position: static; text-align: right; box-shadow: none; font-weight: 600; }
+#gainsTable tfoot td:first-child { text-align: left; }
+#gainsTable tfoot tr:first-child td { box-shadow: inset 0 2px 0 var(--line-strong); }
+#gainsTable tfoot tr.grand td { font-weight: 800; box-shadow: inset 0 1px 0 var(--line-strong); }
+.print-only { display: none; }
+.print-stamp { margin: 0 0 8px; font-size: 13px; }
+
+/* ----------------------------------------------------------------- print */
+
+/* Print shows only the tab that is open (the Print buttons call window.print
+   from inside it, and Ctrl+P does the same). The wide Holdings table gets a
+   landscape page; the gains report fits portrait. */
+@page { margin: 0.5in; }
+@page wide { size: landscape; }
+
 @media print {
-  .appbar, .tabs, .toolbar, .form-actions, button, .btn, .filters, .site-foot { display: none !important; }
+  .appbar, .tabs, .toolbar, .form-actions, button, .btn, .filters, .site-foot,
+  .markets, .cards, .sample-note, .no-print, #undoBar, #toast, .loadbar,
+  .chart-spinner { display: none !important; }
+  .print-only { display: block; }
   body { background: #fff; color: #000; }
-  .panel { box-shadow: none; page-break-inside: avoid; border-color: #999; }
+  .wrap { padding: 0; max-width: none; }
+  .panel { box-shadow: none; border: 0; margin: 0; }
+  .panel h2 { padding-left: 0; padding-right: 0; border: 0; font-size: 20px; }
+  #tab-holdings, #tab-sales { page: wide; }
   .table-scroll { max-height: none; overflow: visible; }
   th, td { position: static !important; }
+  thead { display: table-header-group; }
+  tfoot { display: table-row-group; }
+  tr { break-inside: avoid; }
+  #holdingsTable th:last-child, #holdingsTable td:last-child,
+  #salesTable th:last-child, #salesTable td:last-child { display: none; }
+  .pill { border: 1px solid #888; background: none !important; color: #000 !important; }
 }

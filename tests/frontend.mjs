@@ -608,6 +608,89 @@ console.log("\n--- icon and profile links ---");
     d.querySelectorAll('.site-foot a[href*="github.com"], .site-foot a[href*="linkedin.com"]').length === 2);
 }
 
+console.log("\n--- day card, capital gains report, printing ---");
+{
+  const card = [...d.querySelectorAll("#cards .card")][2];
+  const label = card.querySelector(".label").textContent.trim();
+  check("third card is labelled with the day written out (e.g. 'Friday, Dec 18')",
+    /^(Today|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, [A-Z][a-z]{2} \d{1,2})$/.test(label), label);
+  check("third card no longer says 'compared with the previous close'",
+    !/previous close|Change on/i.test(card.textContent), card.textContent.replace(/\s+/g, " "));
+
+  d.querySelector('.tab[data-tab="gains"]').click();
+  check("Capital Gains tab opens its panel", !$("tab-gains").hidden && $("tab-holdings").hidden);
+  const year = String(Math.max(2026, new Date().getFullYear()));
+  check("report defaults to this year and is titled for it",
+    $("gYear").value === year && $("gainsTitle").textContent === `${year} Capital Gains/Losses`,
+    $("gainsTitle").textContent);
+  check("no year before 2026 is offered",
+    [...$("gYear").options].every((o) => +o.value >= 2026));
+  const heads = [...d.querySelectorAll("#gainsTable thead th")].map((th) => th.textContent.replace(/\s+/g, " ").trim());
+  check("report columns: symbol, date buy/sell, price buy/sell, basis/proceeds, gain (loss), ST/LT",
+    /Stock\s?Symbol/.test(heads[0]) && /Date ?Buy ?Sell/.test(heads[1]) && /Price ?Buy ?Sell/.test(heads[2]) &&
+    /Cost Basis ?Sale Proceeds/.test(heads[3]) && /Gain ?\(Loss\)/.test(heads[4]) && /ST ?LT/.test(heads[5]),
+    heads.join(" | "));
+  const rows = [...d.querySelectorAll("#gainsBody tr")];
+  check("both 2026 sales are listed, oldest sale first",
+    rows.length === 2 && rows[0].textContent.includes("AAPL") && rows[1].textContent.includes("MSFT"));
+  const aapl = rows[0].children, msft = rows[1].children;
+  check("buy date sits above the sell date",
+    aapl[1].children[0].textContent === "03/15/2023" && aapl[1].children[1].textContent === "01/10/2026",
+    aapl[1].textContent);
+  check("buy price sits above the sell price",
+    aapl[2].children[0].textContent === "$150.25" && aapl[2].children[1].textContent === "$230.00");
+  check("cost basis sits above sale proceeds (fees in both)",
+    aapl[3].children[0].textContent === "$6,011.98" && aapl[3].children[1].textContent === "$9,195.05",
+    aapl[3].textContent);
+  check("a loss is shown in parentheses", msft[4].textContent.trim() === "($1,000.00)", msft[4].textContent);
+  check("terms are ST / LT", aapl[5].textContent.trim() === "LT" && msft[5].textContent.trim() === "ST");
+  const foot = $("gainsFoot").textContent.replace(/\s+/g, " ");
+  check("footer totals short term, long term and the year",
+    /Short Term \(1\).*\(\$1,000\.00\)/.test(foot) && /Long Term \(1\).*\$3,183\.07/.test(foot) &&
+    /2026 Total · 2 sale\(s\).*\$2,183\.07/.test(foot), foot);
+  check("tab count shows this year's sales", $("countGains").textContent === "2");
+  check("actions column is kept off the printout",
+    rows.every((r) => r.lastElementChild.classList.contains("no-print")));
+
+  let printed = 0;
+  w.print = () => { printed++; };
+  $("gainsPrint").click();
+  check("Print button prints", printed === 1);
+  check("holdings and sales tabs also have a Print button",
+    !!$("tab-holdings").querySelector("[data-print]") && !!$("tab-sales").querySelector("[data-print]"));
+  d.documentElement.setAttribute("data-theme", "dark");
+  w.dispatchEvent(new w.Event("beforeprint"));
+  check("prints on a light page even in dark mode", d.documentElement.getAttribute("data-theme") === "light");
+  w.dispatchEvent(new w.Event("afterprint"));
+  check("dark mode comes back after printing", d.documentElement.getAttribute("data-theme") === "dark");
+  d.documentElement.setAttribute("data-theme", "light");
+
+  // Change a sale from the report: the row, totals and holdings all follow.
+  rows[1].querySelector("[data-editsale]").click();
+  check("Change opens the sale dialog filled in",
+    $("saleEditDlg").open && $("se_sale_date").value === "2026-08-01" && $("se_price").value === "380");
+  check("dialog shows the purchase it came from", /04\/01\/2026/.test($("saleEditBuy").textContent));
+  $("se_shares").value = "20"; fire($("se_shares"), "input");
+  $("se_price").value = "450"; fire($("se_price"), "input");
+  check("dialog previews the new gain", /\$1,000\.00/.test($("saleEditReadout").textContent), $("saleEditReadout").textContent);
+  $("saleEditForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
+  await sleep(1500);
+  const m2 = [...d.querySelectorAll("#gainsBody tr")].find((r) => r.textContent.includes("MSFT"));
+  check("edited sale shows the new gain", m2 && m2.children[4].textContent.trim() === "$1,000.00", m2?.textContent);
+  const portfolio = async () => (await fetch(BASE + "/api/portfolio")).json();
+  const msftLot = (await portfolio()).lots.find((l) => l.symbol === "MSFT");
+  check("selling fewer shares puts them back in the holdings", msftLot.shares_remaining === 30, msftLot.shares_remaining);
+
+  // Rows were re-rendered by the save; find MSFT's again.
+  [...d.querySelectorAll("#gainsBody tr")]
+    .find((r) => r.textContent.includes("MSFT")).querySelector("[data-delsale]").click();
+  await sleep(1500);
+  check("Delete removes the sale from the report",
+    d.querySelectorAll("#gainsBody tr").length === 1 && !$("gainsBody").textContent.includes("MSFT"));
+  check("deleted sale's shares return to the holdings",
+    (await portfolio()).lots.find((l) => l.symbol === "MSFT").shares_remaining === 50);
+}
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("  failed: " + failures.join(", "));

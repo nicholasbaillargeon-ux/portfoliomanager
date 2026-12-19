@@ -154,6 +154,26 @@ proceeds, the gain or loss, and whether it is Short Term or Long Term *before* y
 save it. Partial sales are fine — sell 40 of 100 shares and the remaining 60 keep
 tracking normally. Sell the rest later and the row shows **Sold Out** with 0 left.
 
+### Capital gains for the year
+The **Capital Gains** tab is a year-by-year report of every sale, starting with
+2026 (pick the year at the top). It is filled in from the sales you record, which
+carry their purchase's date and price with them, so there is nothing to type twice.
+Each row stacks the buy figure over the sell figure:
+
+| Stock Symbol | Date (Buy / Sell) | Price (Buy / Sell) | Cost Basis / Sale Proceeds | Gain (Loss) | ST / LT |
+|---|---|---|---|---|---|
+
+Losses are shown in parentheses. The bottom of the report totals Short Term, Long
+Term and the whole year. **Change** corrects a sale (date, shares, price, cost);
+**Change the Purchase…** in that window opens the purchase for its buy date or
+price. **Delete** removes a sale and puts its shares back in the holding.
+
+### Print
+The **Print** buttons on Holdings, Sales & Taxes and Capital Gains (or Ctrl+P)
+print just the tab that is open: no menus, buttons or scorecards, always on a white
+page even in dark mode. Holdings and Sales print landscape; the gains report fits
+portrait.
+
 ### See the value over time
 The **📈 Value Over Time** tab charts what the whole portfolio has been worth on
 every trading day since your first purchase.
@@ -207,7 +227,8 @@ curl -s http://192.168.1.149:8100/api/snapshots | python3 -m json.tool
 
 ### Fix a mistake
 Click **Edit** on any row to change it, or **Delete This Purchase** to remove it
-entirely. On the Sales tab, each sale has its own **Delete** button.
+entirely. On the Sales tab, each sale has its own **Delete** button; on the Capital
+Gains tab each sale can also be changed.
 
 **Editing keeps everything in step.** Change the purchase date (or the stock) and
 the purchase price re-fills itself with that day's actual close, exactly as it does

@@ -816,6 +816,36 @@ def api_add_sale(lot_id: int, sale: SaleIn):
         return {"id": cur.lastrowid}
 
 
+@app.put("/api/sales/{sale_id}")
+def api_update_sale(sale_id: int, sale: SaleIn):
+    """Correct a recorded sale. The buy side (date, price) belongs to the
+    purchase and is edited there; this changes only the sale's own fields."""
+    with db(write=True) as conn:
+        row = conn.execute(
+            """SELECT s.lot_id, l.shares, l.purchase_date FROM sales s
+               JOIN lots l ON l.id = s.lot_id WHERE s.id = ?""", (sale_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Sale not found")
+        if sale.sale_date < row["purchase_date"]:
+            raise HTTPException(400, "Sale date cannot be before the purchase date "
+                                     f"({row['purchase_date']}).")
+        other = conn.execute(
+            "SELECT COALESCE(SUM(shares_sold), 0) AS s FROM sales WHERE lot_id = ? AND id != ?",
+            (row["lot_id"], sale_id),
+        ).fetchone()["s"]
+        available = float(row["shares"]) - float(other)
+        if sale.shares_sold > available + 1e-9:
+            raise HTTPException(400, f"Only {available:g} shares are available to sell in this lot.")
+        conn.execute(
+            """UPDATE sales SET sale_date=?, shares_sold=?, sale_price=?, sale_fee=?, notes=?
+               WHERE id=?""",
+            (sale.sale_date, sale.shares_sold, sale.sale_price, sale.sale_fee,
+             sale.notes.strip(), sale_id),
+        )
+    return {"ok": True}
+
+
 @app.delete("/api/sales/{sale_id}")
 def api_delete_sale(sale_id: int):
     with db(write=True) as conn:

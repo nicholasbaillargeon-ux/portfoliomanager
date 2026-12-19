@@ -291,3 +291,62 @@ def test_front_end_urls_are_relative_so_the_app_survives_a_sub_path(client):
     assert 'fetch(url(path)' in js, "api() must route its path through url()"
     bypass = re.findall(r'fetch\("/[^"]*"|\.href = "/api[^"]*"', js)
     assert bypass == [], f"request paths bypassing url(): {bypass}"
+
+
+# ------------------------------------------------------------ editing a sale
+
+
+def _sale_body(**kw):
+    body = {"sale_date": "2026-03-02", "shares_sold": 10, "sale_price": 120.0, "sale_fee": 0.0}
+    body.update(kw)
+    return body
+
+
+def test_update_sale_recosts_it_and_returns_shares(client, buy, sell):
+    lot = buy(shares=100, price=100.0, purchase_date="2025-01-02")
+    sid = sell(lot, sale_date="2026-02-01", shares=40, price=90.0).json()["id"]
+
+    r = client.put(f"/api/sales/{sid}", json=_sale_body(
+        sale_date="2026-03-02", shares_sold=25, sale_price=130.0, sale_fee=5.0, notes=" fixed "))
+    assert r.status_code == 200, r.text
+
+    l = lot_of(client)
+    assert l["shares_sold"] == 25 and l["shares_remaining"] == 75
+    s = client.get("/api/portfolio").json()["sales"][0]
+    assert (s["sale_date"], s["shares_sold"], s["sale_price"], s["sale_fee"], s["notes"]) == \
+        ("2026-03-02", 25, 130.0, 5.0, "fixed")
+    assert s["proceeds"] == pytest.approx(25 * 130 - 5)
+    assert s["cost_basis"] == pytest.approx(2500)
+    assert s["gain"] == pytest.approx(745)
+    assert s["term"] == "Long Term"          # 2025-01-02 -> 2026-03-02 is over a year
+
+
+def test_update_sale_can_use_its_own_shares_but_not_another_sales(client, buy, sell):
+    lot = buy(shares=100, price=100.0)
+    a = sell(lot, shares=60).json()["id"]
+    sell(lot, shares=30)
+    # Sale `a` may grow into the 10 unsold shares (60 -> 70), not past them.
+    assert client.put(f"/api/sales/{a}", json=_sale_body(shares_sold=70)).status_code == 200
+    r = client.put(f"/api/sales/{a}", json=_sale_body(shares_sold=71))
+    assert r.status_code == 400 and "70" in r.json()["detail"]
+    assert lot_of(client)["shares_remaining"] == 0
+
+
+def test_update_sale_rejects_a_date_before_the_purchase(client, buy, sell):
+    lot = buy(purchase_date="2025-05-01")
+    sid = sell(lot, sale_date="2025-06-01").json()["id"]
+    r = client.put(f"/api/sales/{sid}", json=_sale_body(sale_date="2025-04-30"))
+    assert r.status_code == 400
+    assert client.get("/api/portfolio").json()["sales"][0]["sale_date"] == "2025-06-01"
+
+
+def test_update_missing_sale_is_404(client):
+    assert client.put("/api/sales/999", json=_sale_body()).status_code == 404
+
+
+def test_update_sale_validates_its_fields(client, buy, sell):
+    lot = buy()
+    sid = sell(lot).json()["id"]
+    assert client.put(f"/api/sales/{sid}", json=_sale_body(shares_sold=0)).status_code == 422
+    assert client.put(f"/api/sales/{sid}", json=_sale_body(sale_price=-1)).status_code == 422
+    assert client.put(f"/api/sales/{sid}", json=_sale_body(sale_date="not-a-date")).status_code in (400, 422)
