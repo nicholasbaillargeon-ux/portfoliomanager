@@ -260,10 +260,10 @@ function render() {
   $("asof").textContent = "Prices as of " + DATA.as_of;
   renderCards();
   renderPrivate();
+  renderGains(); // before the counts: it settles which tax year they count
   renderTabCounts();
   renderHoldings();
   renderSales();
-  renderGains();
   const dl = $("brokerList");
   dl.innerHTML = [...new Set(DATA.lots.map((l) => l.broker).filter(Boolean))]
     .map((b) => `<option value="${esc(b)}">`)
@@ -556,8 +556,13 @@ const GAINS_FIRST_YEAR = 2026;
 const usdAcct = (v) =>
   v === null || v === undefined || Number.isNaN(v) ? "—" : v < 0 ? `(${usd(-v)})` : usd(v);
 
+const currentGainsYear = () => String(Math.max(GAINS_FIRST_YEAR, +todayISO().slice(0, 4)));
+
+/** The year that was current at the last render, so a change can be noticed. */
+let gainsNow = null;
+
 function gainsYears() {
-  const now = Math.max(GAINS_FIRST_YEAR, +todayISO().slice(0, 4));
+  const now = currentGainsYear();
   const ys = new Set([String(now)]);
   for (const s of DATA?.sales || []) {
     const y = s.sale_date.slice(0, 4);
@@ -569,18 +574,40 @@ function gainsYears() {
 /** The year picked in the report, defaulting to this year. */
 function gainsYear() {
   const v = $("gYear").value;
-  return v || String(Math.max(GAINS_FIRST_YEAR, +todayISO().slice(0, 4)));
+  return v || currentGainsYear();
+}
+
+/** On January 1st the report turns over to the new year by itself, even on a
+    page left open overnight. Waits at most an hour at a time: browsers can't
+    hold a timer for months, and a computer that slept through midnight then
+    catches up soon after it wakes. */
+function startYearTimer() {
+  const now = new Date();
+  const wait = new Date(now.getFullYear() + 1, 0, 1) - now;
+  setTimeout(() => {
+    if (DATA && gainsNow !== currentGainsYear()) {
+      renderGains();
+      renderTabCounts();
+    }
+    startYearTimer();
+  }, Math.min(wait + 50, 3600000));
 }
 
 function renderGains() {
   const years = gainsYears();
   const sel = $("gYear");
+  // New year: move on from the year that just ended, but leave alone someone
+  // who had picked a different year to look at.
+  const now = currentGainsYear();
+  const rollOver = gainsNow !== null && gainsNow !== now && sel.value === gainsNow;
+  gainsNow = now;
   if (sel.dataset.years !== years.join(",")) {
     const keep = sel.value;
     sel.dataset.years = years.join(",");
     sel.innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join("");
     sel.value = years.includes(keep) ? keep : years[0];
   }
+  if (rollOver) sel.value = now;
   const year = sel.value;
   $("gainsTitle").textContent = `${year} Capital Gains/Losses`;
   $("gainsStamp").textContent = `Printed ${prettyDate(todayISO())}`;
@@ -1912,4 +1939,5 @@ window.addEventListener("hashchange", () => openPrivateLink().then(() => load())
 
 $("a_purchase_date").value = todayISO();
 openPrivateLink().then(() => load());
+startYearTimer();
 setInterval(() => load(), 60000); // keep prices fresh while the page is open

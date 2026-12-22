@@ -626,9 +626,9 @@ console.log("\n--- day card, capital gains report, printing ---");
   check("no year before 2026 is offered",
     [...$("gYear").options].every((o) => +o.value >= 2026));
   const heads = [...d.querySelectorAll("#gainsTable thead th")].map((th) => th.textContent.replace(/\s+/g, " ").trim());
-  check("report columns: symbol, date buy/sell, price buy/sell, basis/proceeds, gain (loss), ST/LT",
+  check("report columns: symbol, date buy/sell, price buy/sell, net cost/proceeds, gain/loss, ST/LT",
     /Stock\s?Symbol/.test(heads[0]) && /Date ?Buy ?Sell/.test(heads[1]) && /Price ?Buy ?Sell/.test(heads[2]) &&
-    /Cost Basis ?Sale Proceeds/.test(heads[3]) && /Gain ?\(Loss\)/.test(heads[4]) && /ST ?LT/.test(heads[5]),
+    /^Net ?Cost ?Proceeds$/.test(heads[3]) && heads[4] === "Gain/Loss" && heads[5] === "ST/LT",
     heads.join(" | "));
   const rows = [...d.querySelectorAll("#gainsBody tr")];
   check("both 2026 sales are listed, oldest sale first",
@@ -652,6 +652,28 @@ console.log("\n--- day card, capital gains report, printing ---");
   check("actions column is kept off the printout",
     rows.every((r) => r.lastElementChild.classList.contains("no-print")));
 
+  // Set the page's clock to just before New Year and let its own timer fire.
+  const next = String(+year + 1);
+  w.eval(`window.RealDate = Date;
+    window.clockTo = (at) => {
+      const shift = at - RealDate.now();
+      Date = class extends RealDate {
+        constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + shift); }
+      };
+    };
+    clockTo(+new RealDate(${next}, 0, 1) - 700); startYearTimer();`);
+  await sleep(300);
+  check("report stays on the old year until midnight", $("gYear").value === year);
+  await sleep(1000);
+  check("at midnight on January 1st the report turns over to the new year",
+    $("gYear").value === next && $("gainsTitle").textContent === `${next} Capital Gains/Losses` &&
+    $("countGains").textContent === "", `${$("gainsTitle").textContent} / ${$("countGains").textContent}`);
+  check("the finished year can still be picked", [...$("gYear").options].some((o) => o.value === year));
+  $("gYear").value = year; fire($("gYear"), "change");
+  w.eval("render()");
+  check("someone looking back at the old year is left there", $("gYear").value === year);
+  w.eval("Date = RealDate; render()");
+
   let printed = 0;
   w.print = () => { printed++; };
   $("gainsPrint").click();
@@ -666,7 +688,7 @@ console.log("\n--- day card, capital gains report, printing ---");
   d.documentElement.setAttribute("data-theme", "light");
 
   // Change a sale from the report: the row, totals and holdings all follow.
-  rows[1].querySelector("[data-editsale]").click();
+  d.querySelectorAll("#gainsBody tr")[1].querySelector("[data-editsale]").click();
   check("Change opens the sale dialog filled in",
     $("saleEditDlg").open && $("se_sale_date").value === "2026-08-01" && $("se_price").value === "380");
   check("dialog shows the purchase it came from", /04\/01\/2026/.test($("saleEditBuy").textContent));

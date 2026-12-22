@@ -160,8 +160,12 @@ The **Capital Gains** tab is a year-by-year report of every sale, starting with
 carry their purchase's date and price with them, so there is nothing to type twice.
 Each row stacks the buy figure over the sell figure:
 
-| Stock Symbol | Date (Buy / Sell) | Price (Buy / Sell) | Cost Basis / Sale Proceeds | Gain (Loss) | ST / LT |
+| Stock Symbol | Date (Buy / Sell) | Price (Buy / Sell) | Net (Cost / Proceeds) | Gain/Loss | ST/LT |
 |---|---|---|---|---|---|
+
+**Net** is the purchase cost with its fee over the sale proceeds after the fee, so
+proceeds minus cost is the gain or loss. On January 1st the report turns over to
+the new year by itself, even on a page left open; earlier years stay in the list.
 
 Losses are shown in parentheses. The bottom of the report totals Short Term, Long
 Term and the whole year. **Change** corrects a sale (date, shares, price, cost);
