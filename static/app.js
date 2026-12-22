@@ -277,10 +277,10 @@ function sessionLabel(iso) {
   return new Date(iso + "T00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 }
 
-/** "Today", or the trading day written out in full: "Friday, Dec 18". */
+/** The trading day written out in full: "Friday, Dec 18". Always the date, even
+    when that day is today: the owner asked for the date on this card. */
 function dayLongLabel(iso) {
-  if (!iso || iso === todayISO()) return "Today";
-  return new Date(iso + "T00:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+  return new Date((iso || todayISO()) + "T00:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
 }
 
 function renderMarkets(markets) {

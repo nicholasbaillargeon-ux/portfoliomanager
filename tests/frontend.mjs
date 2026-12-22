@@ -613,7 +613,7 @@ console.log("\n--- day card, capital gains report, printing ---");
   const card = [...d.querySelectorAll("#cards .card")][2];
   const label = card.querySelector(".label").textContent.trim();
   check("third card is labelled with the day written out (e.g. 'Friday, Dec 18')",
-    /^(Today|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, [A-Z][a-z]{2} \d{1,2})$/.test(label), label);
+    /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, [A-Z][a-z]{2} \d{1,2}$/.test(label), label);
   check("third card no longer says 'compared with the previous close'",
     !/previous close|Change on/i.test(card.textContent), card.textContent.replace(/\s+/g, " "));
 
