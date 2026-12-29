@@ -386,9 +386,20 @@ async function openPrivateLink() {
 /** Row counts on the tabs, so a section's size is visible before you open it. */
 function renderTabCounts() {
   const set = (id, n) => { const el = $(id); if (el) el.textContent = n ? String(n) : ""; };
-  set("countHoldings", DATA.lots.length);
+  // Lots over holdings: "57/31" is 57 purchases of 31 different stocks.
+  const lots = DATA.lots.length, stocks = stockNumbers().size;
+  set("countHoldings", lots && `${lots}/${stocks}`);
+  $("countHoldings").title = `${lots} lot(s) of ${stocks} different stock(s)`;
   set("countSales", DATA.sales.length);
   set("countGains", DATA.sales.filter((s) => s.sale_date.startsWith(gainsYear())).length);
+}
+
+/** Each stock's number, 1 to however many there are, in A-Z order. Taken from the
+    whole portfolio, so sorting or searching the table never renumbers a stock,
+    and every lot of one stock carries the same number. */
+function stockNumbers() {
+  const symbols = [...new Set(DATA.lots.map((l) => l.symbol))].sort((a, b) => a.localeCompare(b));
+  return new Map(symbols.map((s, i) => [s, i + 1]));
 }
 
 function sortRows(rows, state) {
@@ -412,6 +423,7 @@ function renderHoldings() {
     return `${l.symbol} ${l.stock_name} ${l.notes}`.toLowerCase().includes(q);
   });
   rows = sortRows(rows, sortState.holdings);
+  const numbers = stockNumbers();
 
   $("holdingsEmpty").hidden = DATA.lots.length > 0;
   $("holdingsTable").parentElement.hidden = DATA.lots.length === 0;
@@ -429,7 +441,7 @@ function renderHoldings() {
       const held = (v, show) => (l.is_closed ? "—" : show(v));
       const tone = (v) => (l.is_closed ? "muted" : cls(v));
       return `<tr class="${l.is_closed ? "closed" : ""}">
-        <td class="ta-l"><span class="sym">${esc(l.symbol)}</span><br><span class="name">${esc(l.stock_name)}</span></td>
+        <td class="ta-l"><span class="stock-no">${numbers.get(l.symbol)}.</span> <span class="sym">${esc(l.symbol)}</span><br><span class="name">${esc(l.stock_name)}</span></td>
         <td>${prettyDate(l.purchase_date)}</td>
         <td>${num(l.shares)}</td>
         <td>${usd(l.price)}</td>

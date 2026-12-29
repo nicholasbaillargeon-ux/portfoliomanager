@@ -422,7 +422,28 @@ console.log("\n--- layout: navigation and hierarchy ---");
     tiles.some((t) => t.classList.contains("is-pos") || t.classList.contains("is-neg")));
 
   // Tab counts let you size a section before opening it.
-  check("holdings tab shows its row count", $("countHoldings").textContent === "2", $("countHoldings").textContent);
+  check("holdings tab is called Lots/Holdings",
+    d.querySelector('.tab[data-tab="holdings"]').textContent.includes("Lots/Holdings"));
+  check("holdings tab counts lots over stocks", $("countHoldings").textContent === "2/2", $("countHoldings").textContent);
+  {
+    // A second lot of AAPL is one more lot, not one more holding.
+    const headers = { "Content-Type": "application/json" };
+    const added = await (await fetch(BASE + "/api/lots", { method: "POST", headers,
+      body: JSON.stringify({ symbol: "AAPL", stock_name: "Apple Inc.", purchase_date: "2025-02-03", shares: 5, price: 228, fee: 0 }) })).json();
+    await w.load();
+    const numbered = () => [...d.querySelectorAll("#holdingsBody tr")]
+      .map((r) => `${r.querySelector(".stock-no").textContent}${r.querySelector(".sym").textContent}`).join();
+    check("a second lot of a stock raises lots only", $("countHoldings").textContent === "3/2", $("countHoldings").textContent);
+    check("lots of one stock share its number", numbered() === "1.AAPL,1.AAPL,2.MSFT", numbered());
+    $("hFilter").value = "msft"; fire($("hFilter"), "input");
+    check("searching does not renumber a stock", numbered() === "2.MSFT", numbered());
+    $("hFilter").value = ""; fire($("hFilter"), "input");
+    const id = added.id ?? added.lot?.id ??
+      (await (await fetch(BASE + "/api/portfolio")).json()).lots.find((l) => l.purchase_date === "2025-02-03").id;
+    await fetch(`${BASE}/api/lots/${id}`, { method: "DELETE" });
+    await w.load();
+    check("deleting that lot puts the count back", $("countHoldings").textContent === "2/2", $("countHoldings").textContent);
+  }
   check("sales tab shows its row count", $("countSales").textContent === "2", $("countSales").textContent);
 
   // Fifteen columns are only readable because they are grouped.
@@ -508,6 +529,9 @@ console.log("\n--- buffering ---");
 {
   const bar = $("loadbar");
   check("there is a progress rail", !!bar);
+  // Passing through the chart tab above can refetch its history; let that land,
+  // so a rail still showing after this is one that is really stuck.
+  for (let i = 0; i < 100 && !bar?.hidden; i++) await sleep(100);
   check("it is hidden once nothing is in flight", bar?.hidden === true, `hidden=${bar?.hidden}`);
   check("the chart has a spinner element", !!d.querySelector("#chartWrap .chart-spinner .spinner"));
 

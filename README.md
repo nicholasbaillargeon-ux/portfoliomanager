@@ -149,7 +149,7 @@ The broker and account number stay filled in after saving, so entering several
 stocks from the same account is quick.
 
 ### Record a sale
-On the **Holdings** tab, click **Sell** next to the stock. The blue box previews the
+On the **Lots/Holdings** tab, click **Sell** next to the stock. The blue box previews the
 proceeds, the gain or loss, and whether it is Short Term or Long Term *before* you
 save it. Partial sales are fine — sell 40 of 100 shares and the remaining 60 keep
 tracking normally. Sell the rest later and the row shows **Sold Out** with 0 left.
@@ -173,7 +173,7 @@ Term and the whole year. **Change** corrects a sale (date, shares, price, cost);
 price. **Delete** removes a sale and puts its shares back in the holding.
 
 ### Print
-The **Print** buttons on Holdings, Sales & Taxes and Capital Gains (or Ctrl+P)
+The **Print** buttons on Lots/Holdings, Sales & Taxes and Capital Gains (or Ctrl+P)
 print just the tab that is open: no menus, buttons or scorecards, always on a white
 page even in dark mode. Holdings and Sales print landscape; the gains report fits
 portrait.
@@ -198,7 +198,7 @@ the bottom of the scale, it's left out so the value line isn't squashed flat —
 chart says so when that happens.
 
 ### Save, load, and clear
-These three live together under **Portfolio file** on the right of the Holdings
+These three live together under **Portfolio file** on the right of the Lots/Holdings
 toolbar. They act on the whole portfolio rather than on one row, and keeping them
 in their own menu is deliberate — **Clear All** should not sit a pixel away from a
 search box.
@@ -252,6 +252,9 @@ Sales tab, and the value-over-time chart.
 ### Finding your way around
 - **Tabs** carry a count, so you can see how many purchases and sales there are
   before opening a section. Arrow keys move between tabs once one is focused.
+- **Lots/Holdings** counts both on its tab: 57/31 is 57 purchases (lots) of 31
+  different stocks, sold-out ones included. Stocks are numbered 1 to 31 in A-Z order;
+  every lot of a stock shares its number, and sorting or searching never changes it.
 - **Column groups** head the table. The Holdings table is fifteen columns wide;
   the grey strip above the column names says what each run of columns is about
   (*The Purchase*, *Today*, *Since You Bought It*, *Shares*, *Sales & Taxes*).
