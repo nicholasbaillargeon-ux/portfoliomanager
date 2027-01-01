@@ -1087,6 +1087,17 @@ $("sellForm").addEventListener("submit", async (e) => {
 
 let editLot = null;
 
+/* Editing, for purchases and sales alike: each box stands on its own. One that
+   was emptied keeps its saved value, and only what changed is sent, so no field
+   can hold up a change to another. */
+const typedOr = (id, saved) => {
+  const v = $(id).value.trim();
+  if (v === "") return saved;
+  return typeof saved === "number" ? parseFloat(v) : v;
+};
+const onlyChanges = (now, saved) =>
+  Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== (saved[k] ?? "")));
+
 /* Editing a purchase changes everything downstream — the cost basis, the
    unrealized gain, and the Short/Long Term verdict on sales already recorded
    against it. Keep the whole dialog in step as the fields change, and show what
@@ -1132,10 +1143,10 @@ async function editFillHistoricalPrice() {
 function editReadout() {
   const box = $("editReadout");
   if (!editLot) return;
-  const shares = parseFloat($("e_shares").value);
-  const price = parseFloat($("e_price").value);
+  const shares = typedOr("e_shares", editLot.shares);
+  const price = typedOr("e_price", editLot.price);
   const fee = parseFloat($("e_fee").value) || 0;
-  const buyDate = $("e_purchase_date").value;
+  const buyDate = typedOr("e_purchase_date", editLot.purchase_date);
   if (!(shares > 0) || !(price >= 0) || !buyDate) {
     box.textContent = "Fill in the date, shares and price to see what changes.";
     return;
@@ -1228,17 +1239,17 @@ $("e_symbol").addEventListener("change", () => {
 
 $("editForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const body = {
-    symbol: $("e_symbol").value.trim().toUpperCase(),
+  const body = onlyChanges({
+    symbol: typedOr("e_symbol", editLot.symbol).toUpperCase(),
     stock_name: $("e_stock_name").value.trim(),
     broker: $("e_broker").value.trim(),
     acct_last4: $("e_acct_last4").value.trim(),
-    purchase_date: $("e_purchase_date").value,
-    shares: parseFloat($("e_shares").value),
-    price: parseFloat($("e_price").value),
+    purchase_date: typedOr("e_purchase_date", editLot.purchase_date),
+    shares: typedOr("e_shares", editLot.shares),
+    price: typedOr("e_price", editLot.price),
     fee: parseFloat($("e_fee").value) || 0,
     notes: $("e_notes").value.trim(),
-  };
+  }, editLot);
   try {
     await api(`/api/lots/${editLot.id}`, { method: "PUT", body: JSON.stringify(body) });
     $("editDlg").close();
@@ -1283,7 +1294,8 @@ function openSaleEdit(sale) {
     `Bought ${prettyDate(sale.purchase_date)} at <b>${usd(sale.purchase_price)}</b> a share. ` +
     `To change the buy date or price, use <em>Change the Purchase…</em>.`;
   $("se_sale_date").value = sale.sale_date;
-  $("se_sale_date").min = sale.purchase_date;
+  // Not when the saved date is already earlier, or the browser would block every save.
+  $("se_sale_date").min = sale.sale_date >= sale.purchase_date ? sale.purchase_date : "";
   $("se_shares").value = sale.shares_sold;
   $("se_price").value = sale.sale_price;
   $("se_fee").value = sale.sale_fee;
@@ -1298,10 +1310,10 @@ function openSaleEdit(sale) {
 function saleEditReadout() {
   const s = editSale;
   if (!s) return;
-  const sh = parseFloat($("se_shares").value);
-  const pr = parseFloat($("se_price").value);
+  const sh = typedOr("se_shares", s.shares_sold);
+  const pr = typedOr("se_price", s.sale_price);
   const fee = parseFloat($("se_fee").value) || 0;
-  const d = $("se_sale_date").value;
+  const d = typedOr("se_sale_date", s.sale_date);
   if (!(sh > 0) || !(pr >= 0) || !d) {
     $("saleEditReadout").textContent = "Fill in the date, shares and sale price to see the result.";
     return;
@@ -1325,14 +1337,17 @@ function saleEditReadout() {
 
 $("saleEditForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const body = {
-    sale_date: $("se_sale_date").value,
-    shares_sold: parseFloat($("se_shares").value),
-    sale_price: parseFloat($("se_price").value),
+  const shares = typedOr("se_shares", editSale.shares_sold);
+  const extra = extraShares(shares, editSale.available);
+  const body = onlyChanges({
+    sale_date: typedOr("se_sale_date", editSale.sale_date),
+    shares_sold: shares,
+    sale_price: typedOr("se_price", editSale.sale_price),
     sale_fee: parseFloat($("se_fee").value) || 0,
-    dividend_cost: dividendCost("se", extraShares(parseFloat($("se_shares").value), editSale.available)),
+    // The box is hidden without extra shares; what it held is then left alone.
+    dividend_cost: extra ? dividendCost("se", extra) : editSale.dividend_cost,
     notes: $("se_notes").value.trim(),
-  };
+  }, editSale);
   // Only ask when this edit adds shares; fixing a fee or a date is not a new sale.
   if (body.shares_sold > editSale.shares_sold &&
       !confirmExtra(body.shares_sold, editSale.available, editSale.symbol)) return;

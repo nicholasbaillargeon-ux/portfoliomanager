@@ -31,7 +31,7 @@ from typing import Any, Iterable
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 import visitors
 
@@ -321,6 +321,33 @@ class SaleIn(BaseModel):
     @classmethod
     def _d(cls, v: str) -> str:
         return _valid_date(v)
+
+
+class _Edit(BaseModel):
+    """An edit: every field is optional, and one left out (or null) stays as saved."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_nulls(cls, data: Any) -> Any:
+        return {k: v for k, v in data.items() if v is not None} if isinstance(data, dict) else data
+
+    def changes(self) -> dict[str, Any]:
+        return {k: v.strip() if isinstance(v, str) else v
+                for k, v in self.model_dump(exclude_unset=True).items()}
+
+
+# Same limits and clean-up as adding one; only "required" is lifted.
+class LotEdit(_Edit, LotIn):
+    symbol: str | None = Field(default=None, min_length=1, max_length=20)
+    purchase_date: str | None = None
+    shares: float | None = Field(default=None, gt=0)
+    price: float | None = Field(default=None, ge=0)
+
+
+class SaleEdit(_Edit, SaleIn):
+    sale_date: str | None = None
+    shares_sold: float | None = Field(default=None, gt=0)
+    sale_price: float | None = Field(default=None, ge=0)
 
 
 # --------------------------------------------------------------------------
@@ -795,18 +822,24 @@ def api_add_lot(lot: LotIn):
         return {"id": cur.lastrowid}
 
 
+def _save_changes(conn: sqlite3.Connection, table: str, row_id: int, changes: dict[str, Any]) -> None:
+    """Write only the given columns. Names come from the edit models, never the request."""
+    if changes:
+        conn.execute(f"UPDATE {table} SET {', '.join(f'{c}=?' for c in changes)} WHERE id=?",
+                     (*changes.values(), row_id))
+
+
 @app.put("/api/lots/{lot_id}")
-def api_update_lot(lot_id: int, lot: LotIn):
+def api_update_lot(lot_id: int, lot: LotEdit):
+    """Correct a purchase. Only the fields sent are checked and changed."""
+    changes = lot.changes()
     with db(write=True) as conn:
-        cur = conn.execute(
-            """UPDATE lots SET stock_name=?, symbol=?, broker=?, acct_last4=?, purchase_date=?,
-                               shares=?, price=?, fee=?, notes=? WHERE id=?""",
-            (lot.stock_name.strip() or lot.symbol, lot.symbol, lot.broker.strip(),
-             lot.acct_last4, lot.purchase_date, lot.shares, lot.price, lot.fee,
-             lot.notes.strip(), lot_id),
-        )
-        if cur.rowcount == 0:
+        row = conn.execute("SELECT symbol FROM lots WHERE id = ?", (lot_id,)).fetchone()
+        if not row:
             raise HTTPException(404, "Purchase not found")
+        if changes.get("stock_name") == "":
+            changes["stock_name"] = changes.get("symbol", row["symbol"])
+        _save_changes(conn, "lots", lot_id, changes)
     return {"ok": True}
 
 
@@ -841,26 +874,23 @@ def api_add_sale(lot_id: int, sale: SaleIn):
 
 
 @app.put("/api/sales/{sale_id}")
-def api_update_sale(sale_id: int, sale: SaleIn):
-    """Correct a recorded sale. The buy side (date, price) belongs to the
-    purchase and is edited there; this changes only the sale's own fields."""
+def api_update_sale(sale_id: int, sale: SaleEdit):
+    """Correct a recorded sale. Only the fields sent are checked and changed. The
+    buy side (date, price) belongs to the purchase and is edited there."""
+    changes = sale.changes()
     with db(write=True) as conn:
         row = conn.execute(
-            """SELECT l.purchase_date FROM sales s
+            """SELECT l.purchase_date, s.sale_date FROM sales s
                JOIN lots l ON l.id = s.lot_id WHERE s.id = ?""", (sale_id,)
         ).fetchone()
         if not row:
             raise HTTPException(404, "Sale not found")
-        if sale.sale_date < row["purchase_date"]:
+        # A date that is already wrong must not stop a fix to something else.
+        day = changes.get("sale_date", row["sale_date"])
+        if day != row["sale_date"] and day < row["purchase_date"]:
             raise HTTPException(400, "Sale date cannot be before the purchase date "
                                      f"({row['purchase_date']}).")
-        conn.execute(
-            """UPDATE sales SET sale_date=?, shares_sold=?, sale_price=?, sale_fee=?,
-                                dividend_cost=?, notes=?
-               WHERE id=?""",
-            (sale.sale_date, sale.shares_sold, sale.sale_price, sale.sale_fee, sale.dividend_cost,
-             sale.notes.strip(), sale_id),
-        )
+        _save_changes(conn, "sales", sale_id, changes)
     return {"ok": True}
 
 

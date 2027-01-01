@@ -537,6 +537,7 @@
   <form method="dialog" id="editForm">
     <h3>Edit Purchase</h3>
     <div class="dlg-body">
+      <p class="hint">Change only what you need. Anything you leave alone stays as it was.</p>
       <div class="grid">
         <div class="field span-all">
           <label for="e_search">🔍 Search for a different stock</label>
@@ -547,19 +548,19 @@
             <ul id="e_results" class="combo-list" role="listbox" hidden></ul>
           </div>
         </div>
-        <div class="field"><label for="e_symbol">Stock Symbol *</label>
-          <input id="e_symbol" required style="text-transform:uppercase"></div>
+        <div class="field"><label for="e_symbol">Stock Symbol</label>
+          <input id="e_symbol" style="text-transform:uppercase"></div>
         <div class="field"><label for="e_stock_name">Stock Name</label><input id="e_stock_name"></div>
         <div class="field"><label for="e_broker">Broker / Trading Account</label>
           <input id="e_broker" list="brokerList"></div>
         <div class="field"><label for="e_acct_last4">Account Last 4</label>
           <input id="e_acct_last4" maxlength="4"></div>
-        <div class="field"><label for="e_purchase_date">Purchase Date *</label>
-          <input id="e_purchase_date" type="date" required></div>
-        <div class="field"><label for="e_shares">Shares Purchased *</label>
-          <input id="e_shares" type="number" step="any" min="0.000001" required></div>
-        <div class="field"><label for="e_price">Purchase Price *</label>
-          <input id="e_price" type="number" step="any" min="0" required>
+        <div class="field"><label for="e_purchase_date">Purchase Date</label>
+          <input id="e_purchase_date" type="date"></div>
+        <div class="field"><label for="e_shares">Shares Purchased</label>
+          <input id="e_shares" type="number" step="any" min="0.000001"></div>
+        <div class="field"><label for="e_price">Purchase Price</label>
+          <input id="e_price" type="number" step="any" min="0">
           <span class="hint" id="e_priceHint">&nbsp;</span></div>
         <div class="field"><label for="e_fee">Transaction Cost ($)</label>
           <input id="e_fee" type="number" step="any" min="0"></div>
@@ -582,19 +583,20 @@
     <h3 id="saleEditTitle">Change a Sale</h3>
     <div class="dlg-body">
       <p class="note" id="saleEditBuy"></p>
+      <p class="hint">Change only what you need. Anything you leave alone stays as it was.</p>
       <div class="grid">
         <div class="field">
-          <label for="se_sale_date">Sale Date *</label>
-          <input id="se_sale_date" type="date" required>
+          <label for="se_sale_date">Sale Date</label>
+          <input id="se_sale_date" type="date">
         </div>
         <div class="field">
-          <label for="se_shares">Number of Shares Sold *</label>
-          <input id="se_shares" type="number" step="any" min="0.000001" required>
+          <label for="se_shares">Number of Shares Sold</label>
+          <input id="se_shares" type="number" step="any" min="0.000001">
           <span class="hint" id="se_avail"></span>
         </div>
         <div class="field">
-          <label for="se_price">Sale Price per Share *</label>
-          <input id="se_price" type="number" step="any" min="0" required>
+          <label for="se_price">Sale Price per Share</label>
+          <input id="se_price" type="number" step="any" min="0">
         </div>
         <div class="field">
           <label for="se_fee">Transaction Cost ($)</label>

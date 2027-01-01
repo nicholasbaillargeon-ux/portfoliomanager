@@ -769,6 +769,53 @@ console.log("\n--- day card, capital gains report, printing ---");
     await save();
     check("a fee on a sale with dividend shares does not ask again", asked === 1, asked);
 
+    // Every field by itself, with every other box emptied: each one saves alone.
+    const jsonPut = (path, body) => fetch(BASE + path, { method: "PUT",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const alone = async (what, open, form, boxes, find, changes) => {
+      const wrong = [];
+      for (const [id, field, value] of changes) {
+        const was = find(await get());
+        open();
+        for (const b of boxes) if (b !== id) $(b).value = "";
+        // Emptying these is a real edit (no fee, no note), so leave them as saved.
+        for (const [b, f] of [["se_fee", "sale_fee"], ["se_notes", "notes"], ["e_fee", "fee"], ["e_notes", "notes"]])
+          if (b !== id && $(form).contains($(b))) $(b).value = was[f];
+        $(id).value = value; fire($(id), "input");
+        if (!$(form).checkValidity()) wrong.push(`${field}: blocked`);
+        $(form).dispatchEvent(new w.Event("submit", { cancelable: true }));
+        await sleep(700);
+        const got = find(await get());
+        if (String(got[field]) !== value) wrong.push(`${field}=${got[field]}`);
+        for (const [, f] of changes) if (f !== field && got[f] !== was[f]) wrong.push(`${field} also changed ${f}`);
+      }
+      check(`every ${what} field can be changed by itself`, wrong.length === 0, wrong.join("; "));
+    };
+    const mine = (p) => p.sales.find((s) => s.id === before.id);
+    const lotOf = (p) => p.lots.find((l) => l.id === before.lot_id);
+    const lotBefore = lotOf(await get());
+    await alone("sale", () => row("salesBody").querySelector("[data-editsale]").click(), "saleEditForm",
+      ["se_sale_date", "se_shares", "se_price"], mine,
+      [["se_fee", "sale_fee", "7.5"], ["se_price", "sale_price", "381"], ["se_shares", "shares_sold", "45"],
+       ["se_sale_date", "sale_date", "2026-08-03"], ["se_notes", "notes", "checked"]]);
+    await alone("purchase", () => row("holdingsBody").querySelector("[data-edit]").click(), "editForm",
+      ["e_symbol", "e_purchase_date", "e_shares", "e_price"], lotOf,
+      [["e_fee", "fee", "3.5"], ["e_price", "price", "401"], ["e_shares", "shares", "55"],
+       ["e_purchase_date", "purchase_date", "2026-04-02"], ["e_notes", "notes", "checked"]]);
+
+    // A purchase date moved past the sale must not lock the sale.
+    await jsonPut(`/api/lots/${before.lot_id}`, { purchase_date: "2026-09-01" });
+    await w.load();
+    row("salesBody").querySelector("[data-editsale]").click();
+    $("se_fee").value = "8"; fire($("se_fee"), "input");
+    check("a sale dated before its purchase can still be edited", $("saleEditForm").checkValidity());
+    await save();
+    check("and the edit is saved", mine(await get()).sale_fee === 8);
+    await jsonPut(`/api/lots/${before.lot_id}`, Object.fromEntries(
+      ["purchase_date", "shares", "price", "fee", "notes"].map((k) => [k, lotBefore[k]])));
+    await jsonPut(`/api/sales/${before.id}`, { sale_date: before.sale_date, shares_sold: 50, notes: before.notes });
+    await w.load();
+
     // With two sales on one purchase, Change Sale lists them to pick from.
     const extra = await (await fetch(`${BASE}/api/lots/${before.lot_id}/sales`, {
       method: "POST", headers: { "Content-Type": "application/json" },
