@@ -93,8 +93,8 @@ def test_concurrent_reads_are_consistent(client, buy, sell):
     assert len(results) == 1, f"reads disagreed: {results}"
 
 
-def test_oversell_race_cannot_push_shares_negative(client, buy):
-    """Two threads racing to sell the same shares must not both succeed."""
+def test_concurrent_sales_never_use_the_purchase_cost_twice(client, buy):
+    """Sales may pass the shares bought, but the cost is only ever counted once."""
     lot = buy(shares=10, price=100.0)
 
     def try_sell(_):
@@ -103,10 +103,11 @@ def test_oversell_race_cannot_push_shares_negative(client, buy):
         }).status_code
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        codes = list(pool.map(try_sell, range(8)))
+        assert list(pool.map(try_sell, range(8))) == [200] * 8
 
-    remaining = client.get("/api/portfolio").json()["lots"][0]["shares_remaining"]
-    assert remaining >= 0, f"shares went negative ({remaining}) — {codes.count(200)} sales won the race"
+    l = client.get("/api/portfolio").json()["lots"][0]
+    assert l["shares_remaining"] == 0 and l["shares_sold"] == 80
+    assert sum(s["cost_basis"] for s in l["sales"]) == pytest.approx(l["total_cost"])
 
 
 # ------------------------------------------------------ quote layer safety

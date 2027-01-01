@@ -154,6 +154,15 @@ proceeds, the gain or loss, and whether it is Short Term or Long Term *before* y
 save it. Partial sales are fine — sell 40 of 100 shares and the remaining 60 keep
 tracking normally. Sell the rest later and the row shows **Sold Out** with 0 left.
 
+You can sell **more** shares than you bought, because reinvested dividends add shares.
+The app asks once, in case it was a typing slip. The bought shares are used up first;
+the extra ones count as having no purchase cost, so everything received for them shows
+as gain. A sold-out stock has **Sell More** for dividend shares sold later.
+
+> For taxes, a reinvested dividend normally does have a cost: the amount of the
+> dividend. The gain shown here is therefore higher than the taxable one. Use the
+> cost basis on the broker's 1099-B, or enter each reinvestment as its own purchase.
+
 ### Capital gains for the year
 The **Capital Gains** tab is a year-by-year report of every sale, starting with
 2026 (pick the year at the top). It is filled in from the sales you record, which

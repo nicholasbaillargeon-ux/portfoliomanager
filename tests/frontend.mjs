@@ -89,7 +89,7 @@ check("broker account is not in the holdings table", !$("holdingsTable").textCon
 check("long-term holding tagged Long Term", aapl?.textContent.includes("Long Term"));
 check("open lot has a Sell button", !!aapl?.querySelector("[data-sell]"));
 check("fully-sold lot marked Sold Out", msft?.textContent.includes("Sold Out"));
-check("fully-sold lot has no Sell button", !msft?.querySelector("[data-sell]"));
+check("fully-sold lot offers Sell More, for dividend shares", /Sell More/.test(msft?.querySelector("[data-sell]")?.textContent));
 check("holdings footer totals row", $("holdingsFoot").textContent.includes("row(s)"));
 {
   const heads = [...d.querySelectorAll("#holdingsTable thead tr:not(.colgroups) th")].map((t) => t.innerHTML.replace(/<br>/g, " "));
@@ -308,7 +308,19 @@ check("sell previews proceeds", sro.includes("$4,000.00"), sro.replace(/\s+/g, "
 check("sell previews the tax term", /Long Term|Short Term/.test(sro));
 check("sell previews shares remaining", sro.includes("Shares remaining"));
 $("s_shares").value = "99999"; fire($("s_shares"), "input");
-check("sell warns when overselling", $("sellReadout").textContent.includes("more than you own"));
+check("selling past the shares bought is explained", /more than you bought.*reinvested dividends/.test($("sellReadout").textContent));
+check("the form accepts more shares than were bought", $("s_shares").checkValidity());
+{
+  const ask = w.confirm, before = (await (await fetch(BASE + "/api/portfolio")).json()).sales.length;
+  let asked = "";
+  w.confirm = (m) => { asked = m; return false; };
+  $("sellForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
+  await sleep(400);
+  check("it asks before recording extra shares, and No keeps it unsaved",
+    /reinvested dividends/.test(asked) && $("sellDlg").open &&
+    (await (await fetch(BASE + "/api/portfolio")).json()).sales.length === before, asked);
+  w.confirm = ask;
+}
 $("sellDlg").close();
 
 console.log("\n--- save / load / clear ---");

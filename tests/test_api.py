@@ -74,20 +74,34 @@ def test_account_number_is_reduced_to_last_four_digits(client, buy):
 # ------------------------------------------------------------- guard rails
 
 
-def test_cannot_oversell_a_lot(client, buy, sell):
-    lot = buy(shares=100, price=100.0)
-    r = sell(lot, shares=101, price=120.0)
-    assert r.status_code == 400
-    assert "100 shares remain" in r.json()["detail"]
+def test_can_sell_more_than_bought_when_dividends_were_reinvested(client, buy, sell):
+    lot = buy(shares=100, price=50.0, fee=10.0)
+    assert sell(lot, shares=103.2, price=60.0, fee=0).status_code == 200
+    l = lot_of(client)
+    s = l["sales"][0]
+    assert l["shares_remaining"] == 0 and l["is_closed"] is True
+    assert l["extra_shares"] == s["extra_shares"] == pytest.approx(3.2)
+    assert s["cost_basis"] == pytest.approx(5010)         # what was paid, no more
+    assert s["gain"] == pytest.approx(103.2 * 60 - 5010)
+    assert l["open_basis"] == 0 and l["market_value"] == 0
 
 
-def test_cannot_oversell_across_two_sales(client, buy, sell):
-    lot = buy(shares=100, price=100.0)
-    assert sell(lot, shares=60, price=120.0).status_code == 200
-    r = sell(lot, shares=50, price=120.0)
-    assert r.status_code == 400
-    assert "40 shares remain" in r.json()["detail"]
-    assert lot_of(client)["shares_remaining"] == pytest.approx(40)
+def test_extra_shares_fall_on_the_latest_sale_whatever_order_they_were_entered(client, buy, sell):
+    lot = buy(shares=100, price=50.0, fee=0)
+    sell(lot, sale_date="2025-06-01", shares=45, price=60.0)
+    sell(lot, sale_date="2024-06-01", shares=60, price=60.0)
+    by_date = {s["sale_date"]: s for s in lot_of(client)["sales"]}
+    assert by_date["2024-06-01"]["cost_basis"] == pytest.approx(3000)
+    assert by_date["2025-06-01"]["cost_basis"] == pytest.approx(2000)
+    assert by_date["2025-06-01"]["extra_shares"] == pytest.approx(5)
+
+
+def test_dividend_shares_can_be_sold_after_the_lot_is_sold_out(client, buy, sell):
+    lot = buy(shares=100, price=50.0)
+    sell(lot, sale_date="2024-06-01", shares=100, price=60.0, fee=0)
+    assert sell(lot, sale_date="2024-06-03", shares=0.75, price=60.0, fee=0).status_code == 200
+    s = next(s for s in lot_of(client)["sales"] if s["sale_date"] == "2024-06-03")
+    assert s["cost_basis"] == 0 and s["gain"] == pytest.approx(45) and s["gain_pct"] is None
 
 
 def test_selling_exactly_the_remaining_shares_is_allowed(client, buy, sell):
@@ -109,15 +123,16 @@ def test_sale_on_the_purchase_date_is_allowed(client, buy, sell):
     assert sell(lot, sale_date="2024-01-02", shares=10, price=101.0).status_code == 200
 
 
-def test_cannot_edit_shares_below_what_is_already_sold(client, buy, sell):
+def test_editing_shares_below_what_is_sold_leaves_extra_shares(client, buy, sell):
     lot = buy(shares=100, price=100.0)
     sell(lot, shares=40, price=120.0)
     r = client.put(f"/api/lots/{lot}", json={
         "symbol": "AAPL", "purchase_date": "2024-01-02",
-        "shares": 10, "price": 100.0, "fee": 0,
+        "shares": 39, "price": 100.0, "fee": 0,
     })
-    assert r.status_code == 400
-    assert "40 shares sold" in r.json()["detail"]
+    assert r.status_code == 200
+    l = lot_of(client)
+    assert l["shares_remaining"] == 0 and l["extra_shares"] == pytest.approx(1)
 
 
 def test_editing_shares_down_to_exactly_sold_amount_is_allowed(client, buy, sell):
@@ -321,15 +336,16 @@ def test_update_sale_recosts_it_and_returns_shares(client, buy, sell):
     assert s["term"] == "Long Term"          # 2025-01-02 -> 2026-03-02 is over a year
 
 
-def test_update_sale_can_use_its_own_shares_but_not_another_sales(client, buy, sell):
+def test_update_sale_can_grow_past_the_shares_bought(client, buy, sell):
     lot = buy(shares=100, price=100.0)
     a = sell(lot, shares=60).json()["id"]
     sell(lot, shares=30)
-    # Sale `a` may grow into the 10 unsold shares (60 -> 70), not past them.
     assert client.put(f"/api/sales/{a}", json=_sale_body(shares_sold=70)).status_code == 200
     r = client.put(f"/api/sales/{a}", json=_sale_body(shares_sold=71))
-    assert r.status_code == 400 and "70" in r.json()["detail"]
-    assert lot_of(client)["shares_remaining"] == 0
+    assert r.status_code == 200
+    l = lot_of(client)
+    assert l["shares_remaining"] == 0 and l["extra_shares"] == pytest.approx(1)
+    assert sum(s["cost_basis"] for s in l["sales"]) == pytest.approx(l["total_cost"])
 
 
 def test_update_sale_rejects_a_date_before_the_purchase(client, buy, sell):

@@ -221,9 +221,6 @@ def test_malformed_backups_are_rejected_with_a_readable_message(client, backups,
     ({"symbol": "AAPL", "purchase_date": "07/04/2024", "shares": 1, "price": 1}, "purchase_date"),
     ({"symbol": "AAPL", "purchase_date": "2024-01-02", "shares": -1, "price": 1}, "shares"),
     ({"symbol": "AAPL", "purchase_date": "2024-01-02", "shares": 10, "price": 100,
-      "sales": [{"sale_date": "2024-06-01", "shares_sold": 99, "sale_price": 110}]},
-     "only 10 were bought"),
-    ({"symbol": "AAPL", "purchase_date": "2024-01-02", "shares": 10, "price": 100,
       "sales": [{"sale_date": "2020-01-01", "shares_sold": 1, "sale_price": 110}]},
      "dated before its purchase"),
 ])
@@ -260,3 +257,12 @@ def test_restored_lots_are_validated_like_typed_ones(client, backups):
     assert l["symbol"] == "KO"
     assert l["acct_last4"] == "4821"
     assert l["stock_name"] == "KO"
+
+
+def test_a_backup_with_dividend_shares_sold_loads_again(client, buy, sell, backups):
+    lot = buy(symbol="KO", purchase_date="2021-03-15", shares=100, price=50, fee=0)
+    sell(lot, sale_date="2024-06-01", shares=103.2, price=60, fee=0)
+    data = client.get("/api/backup").json()
+    assert client.post("/api/restore", json={"data": data}).status_code == 200
+    l = client.get("/api/portfolio").json()["lots"][0]
+    assert l["shares_sold"] == pytest.approx(103.2) and l["extra_shares"] == pytest.approx(3.2)

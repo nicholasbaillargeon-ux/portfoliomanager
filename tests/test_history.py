@@ -209,3 +209,11 @@ def test_no_price_data_at_all_is_reported_cleanly(client, buy, app_mod, monkeypa
     d = client.get("/api/history?range=1y").json()
     assert d["points"] == []
     assert d["error"] == "no price history available"
+
+
+def test_selling_dividend_shares_never_takes_the_cost_below_zero(client, buy, sell, prices):
+    lot = buy(symbol="AAPL", purchase_date="2024-01-01", shares=10, price=100.0, fee=0)
+    sell(lot, sale_date="2024-01-11", shares=10.5, price=110.0, fee=0)
+    p = {p["date"]: p for p in hist(client)["points"]}["2024-01-11"]
+    assert p["cost"] == 0 and p["holdings"] == 0
+    assert p["cash"] == pytest.approx(10.5 * 110.0)

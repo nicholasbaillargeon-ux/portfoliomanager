@@ -353,12 +353,21 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
     short_term_gain = 0.0
     long_term_gain = 0.0
 
+    # Reinvested dividends add shares that were never entered as a purchase, so a
+    # lot may sell more than was bought. The bought shares are used up first, in
+    # date order; the extra ones carry no recorded cost.
+    bought_part: dict[int, float] = {}
+    left = shares
+    for s in sorted(sale_rows, key=lambda r: (r["sale_date"], r["id"])):
+        bought_part[s["id"]] = min(float(s["shares_sold"]), left)
+        left -= bought_part[s["id"]]
+
     for s in sale_rows:
         sold = float(s["shares_sold"])
         sp = float(s["sale_price"])
         sfee = float(s["sale_fee"])
         proceeds = sold * sp - sfee                # net money received
-        basis = cost_per_share * sold              # purchase cost of those shares
+        basis = cost_per_share * bought_part[s["id"]]   # purchase cost of those shares
         gain = proceeds - basis
         term = classify_term(row["purchase_date"], s["sale_date"])
 
@@ -382,6 +391,7 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
             "purchase_price": price,
             "sale_date": s["sale_date"],
             "shares_sold": sold,
+            "extra_shares": round(sold - bought_part[s["id"]], 6),
             "sale_price": sp,
             "sale_fee": sfee,
             "proceeds": proceeds,
@@ -393,7 +403,8 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
             "notes": s["notes"],
         })
 
-    shares_remaining = round(shares - shares_sold_total, 6)
+    shares_remaining = round(max(0.0, shares - shares_sold_total), 6)
+    extra_shares = round(max(0.0, shares_sold_total - shares), 6)
 
     q = quote or {}
     # ONE price drives every figure on the row. Value used to come from the live
@@ -448,6 +459,7 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
 
         "shares_sold": shares_sold_total,
         "shares_remaining": shares_remaining,
+        "extra_shares": extra_shares,          # sold beyond what was bought
         "is_closed": is_closed,
         "proceeds_total": proceeds_total,
         "realized_gain": realized_total,
@@ -764,12 +776,6 @@ def api_add_lot(lot: LotIn):
 @app.put("/api/lots/{lot_id}")
 def api_update_lot(lot_id: int, lot: LotIn):
     with db(write=True) as conn:
-        sold = conn.execute(
-            "SELECT COALESCE(SUM(shares_sold), 0) AS s FROM sales WHERE lot_id = ?", (lot_id,)
-        ).fetchone()["s"]
-        if lot.shares + 1e-9 < float(sold):
-            raise HTTPException(400, f"This lot already has {sold:g} shares sold. "
-                                     f"Purchased shares cannot be less than that.")
         cur = conn.execute(
             """UPDATE lots SET stock_name=?, symbol=?, broker=?, acct_last4=?, purchase_date=?,
                                shares=?, price=?, fee=?, notes=? WHERE id=?""",
@@ -801,12 +807,7 @@ def api_add_sale(lot_id: int, sale: SaleIn):
         if sale.sale_date < lot["purchase_date"]:
             raise HTTPException(400, "Sale date cannot be before the purchase date "
                                      f"({lot['purchase_date']}).")
-        sold = conn.execute(
-            "SELECT COALESCE(SUM(shares_sold), 0) AS s FROM sales WHERE lot_id = ?", (lot_id,)
-        ).fetchone()["s"]
-        remaining = float(lot["shares"]) - float(sold)
-        if sale.shares_sold > remaining + 1e-9:
-            raise HTTPException(400, f"Only {remaining:g} shares remain in this lot.")
+        # No upper limit on shares: reinvested dividends add to what was bought.
         cur = conn.execute(
             """INSERT INTO sales (lot_id, sale_date, shares_sold, sale_price, sale_fee, notes)
                VALUES (?,?,?,?,?,?)""",
@@ -822,7 +823,7 @@ def api_update_sale(sale_id: int, sale: SaleIn):
     purchase and is edited there; this changes only the sale's own fields."""
     with db(write=True) as conn:
         row = conn.execute(
-            """SELECT s.lot_id, l.shares, l.purchase_date FROM sales s
+            """SELECT l.purchase_date FROM sales s
                JOIN lots l ON l.id = s.lot_id WHERE s.id = ?""", (sale_id,)
         ).fetchone()
         if not row:
@@ -830,13 +831,6 @@ def api_update_sale(sale_id: int, sale: SaleIn):
         if sale.sale_date < row["purchase_date"]:
             raise HTTPException(400, "Sale date cannot be before the purchase date "
                                      f"({row['purchase_date']}).")
-        other = conn.execute(
-            "SELECT COALESCE(SUM(shares_sold), 0) AS s FROM sales WHERE lot_id = ? AND id != ?",
-            (row["lot_id"], sale_id),
-        ).fetchone()["s"]
-        available = float(row["shares"]) - float(other)
-        if sale.shares_sold > available + 1e-9:
-            raise HTTPException(400, f"Only {available:g} shares are available to sell in this lot.")
         conn.execute(
             """UPDATE sales SET sale_date=?, shares_sold=?, sale_price=?, sale_fee=?, notes=?
                WHERE id=?""",
@@ -948,8 +942,9 @@ def _build_history() -> dict[str, Any]:
                 if s["sale_date"] <= day:
                     sold += s["shares_sold"]
                     cash += s["shares_sold"] * s["sale_price"] - s["sale_fee"]
-                    # Money that came back out is no longer invested.
-                    cost -= cost_per_share * s["shares_sold"]
+            # Money that came back out is no longer invested. Shares sold beyond
+            # those bought (reinvested dividends) never had a recorded cost.
+            cost -= cost_per_share * min(sold, lot["shares"])
 
             held = lot["shares"] - sold
             if held > 1e-9:
@@ -1135,10 +1130,6 @@ def import_portfolio(payload: dict[str, Any], mode: str = "replace",
                 raise HTTPException(400, f"Sale {j} of entry {i} ({lot.symbol}) is dated before "
                                          f"its purchase.")
             sales.append(sale)
-        total_sold = sum(s.shares_sold for s in sales)
-        if total_sold > lot.shares + 1e-9:
-            raise HTTPException(400, f"Entry {i} ({lot.symbol}) sells {total_sold:g} shares "
-                                     f"but only {lot.shares:g} were bought.")
         staged.append((lot, sales))
 
     with db(write=True, path=path) as conn:
