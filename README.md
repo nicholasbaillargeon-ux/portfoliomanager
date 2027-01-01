@@ -156,7 +156,7 @@ tracking normally. Sell the rest later and the row shows **Sold Out** with 0 lef
 
 You can sell **more** shares than you bought, because reinvested dividends add shares.
 The app asks once, in case it was a typing slip. The bought shares are used up first.
-When there are extra shares, a box appears for the **dividends reinvested** in them:
+For those extra shares, fill in **Dividends Reinvested**:
 enter the total dollars from the broker's statement and it counts as their cost, as it
 does for taxes. Left at 0, everything received for those shares shows as gain. To add
 it later, use **Change** on the Capital Gains tab. A sold-out stock has **Sell More**
@@ -246,7 +246,10 @@ curl -s http://192.168.1.149:8100/api/snapshots | python3 -m json.tool
 Click **Edit** on any row to change it, or **Delete This Purchase** to remove it
 entirely. **Change Sale** on a row corrects a sale from it; the Sales and Capital
 Gains tabs have **Change** and **Delete** on every sale. Any one field can be changed
-by itself, and everything you leave alone stays as it was.
+by itself, and everything you leave alone stays as it was. Both sale windows also show
+**The Purchase** (date, shares, price, transaction cost), so a wrong buy figure can be
+fixed there. It is saved together with the sale, and every other sale from that
+purchase is refigured too.
 
 **Editing keeps everything in step.** Change the purchase date (or the stock) and
 that day's actual close is shown for reference, but the saved price stays until you

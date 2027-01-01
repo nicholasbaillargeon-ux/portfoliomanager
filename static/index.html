@@ -514,16 +514,30 @@
           <label for="s_fee">Transaction Cost ($)</label>
           <input id="s_fee" type="number" step="any" min="0" value="0">
         </div>
-        <div class="field span-all" id="s_div_field" hidden>
-          <label for="s_dividend">Dividends Reinvested in the Extra Shares ($)</label>
+        <div class="field span-all">
+          <label for="s_dividend">Dividends Reinvested ($)</label>
           <input id="s_dividend" type="number" step="any" min="0" value="0">
-          <span class="hint">Total dividend dollars that bought the extra shares, from the broker's statement. This is their cost for taxes. Leave it at 0 if you don't know.</span>
+          <span class="hint">Only for shares sold beyond those purchased: the total dividend dollars that bought them, from the broker's statement. This is their cost for taxes. Otherwise leave it at 0.</span>
         </div>
         <div class="field span-all">
           <label for="s_notes">Notes</label>
           <input id="s_notes" placeholder="Optional">
         </div>
       </div>
+      <fieldset class="buy-side" id="s_buy">
+        <legend>The Purchase</legend>
+        <p class="hint" id="s_buy_note"></p>
+        <div class="grid">
+          <div class="field"><label for="s_buy_date">Purchase Date</label>
+            <input id="s_buy_date" type="date"></div>
+          <div class="field"><label for="s_buy_shares">Shares Purchased</label>
+            <input id="s_buy_shares" type="number" step="any" min="0.000001"></div>
+          <div class="field"><label for="s_buy_price">Purchase Price per Share</label>
+            <input id="s_buy_price" type="number" step="any" min="0"></div>
+          <div class="field"><label for="s_buy_fee">Purchase Transaction Cost ($)</label>
+            <input id="s_buy_fee" type="number" step="any" min="0"></div>
+        </div>
+      </fieldset>
       <div class="readout" id="sellReadout"></div>
     </div>
     <div class="dlg-foot">
@@ -582,7 +596,6 @@
   <form method="dialog" id="saleEditForm">
     <h3 id="saleEditTitle">Change a Sale</h3>
     <div class="dlg-body">
-      <p class="note" id="saleEditBuy"></p>
       <p class="hint">Change only what you need. Anything you leave alone stays as it was.</p>
       <div class="grid">
         <div class="field">
@@ -602,21 +615,35 @@
           <label for="se_fee">Transaction Cost ($)</label>
           <input id="se_fee" type="number" step="any" min="0">
         </div>
-        <div class="field span-all" id="se_div_field" hidden>
-          <label for="se_dividend">Dividends Reinvested in the Extra Shares ($)</label>
+        <div class="field span-all">
+          <label for="se_dividend">Dividends Reinvested ($)</label>
           <input id="se_dividend" type="number" step="any" min="0" value="0">
-          <span class="hint">Total dividend dollars that bought the extra shares, from the broker's statement. This is their cost for taxes. Leave it at 0 if you don't know.</span>
+          <span class="hint">Only for shares sold beyond those purchased: the total dividend dollars that bought them, from the broker's statement. This is their cost for taxes. Otherwise leave it at 0.</span>
         </div>
         <div class="field span-all">
           <label for="se_notes">Notes</label>
           <input id="se_notes" placeholder="Optional">
         </div>
       </div>
+      <fieldset class="buy-side" id="se_buy">
+        <legend>The Purchase</legend>
+        <p class="hint" id="se_buy_note"></p>
+        <div class="grid">
+          <div class="field"><label for="se_buy_date">Purchase Date</label>
+            <input id="se_buy_date" type="date"></div>
+          <div class="field"><label for="se_buy_shares">Shares Purchased</label>
+            <input id="se_buy_shares" type="number" step="any" min="0.000001"></div>
+          <div class="field"><label for="se_buy_price">Purchase Price per Share</label>
+            <input id="se_buy_price" type="number" step="any" min="0"></div>
+          <div class="field"><label for="se_buy_fee">Purchase Transaction Cost ($)</label>
+            <input id="se_buy_fee" type="number" step="any" min="0"></div>
+        </div>
+      </fieldset>
       <div class="readout" id="saleEditReadout"></div>
     </div>
     <div class="dlg-foot">
       <button type="button" class="btn-danger" id="saleEditDelete">Delete This Sale</button>
-      <button type="button" id="saleEditLot" title="Change the buy date or price">Change the Purchase…</button>
+      <button type="button" id="saleEditLot" title="Change the stock, broker, account or notes of the purchase">More Purchase Details…</button>
       <span style="flex:1"></span>
       <button type="button" data-close>Cancel</button>
       <button type="submit" class="btn-primary">Save Changes</button>

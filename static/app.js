@@ -997,16 +997,41 @@ let sellLot = null;
 
 /* Reinvested dividends add shares that were never entered as a purchase, so a
    sale may go past the number bought. Their cost is the dividend amount, which
-   gets its own box whenever there are extra shares. Say so, and ask once before saving, because it could also be a typing slip. */
+   counts only when there are extra shares. Say so, and ask once before saving, because it could also be a typing slip. */
 const extraShares = (sh, available) => Math.max(0, +(sh - Math.max(0, available)).toFixed(6));
 const extraNote = (extra, cost) =>
   `<br><b>${num(extra)}</b> more than you bought: counted as shares from reinvested dividends, ` +
   (cost ? `which cost <b>${usd(cost)}</b>.` : `with no cost. Enter the dividend amount to get the right gain.`);
-/* Show the dividend box only when it applies; returns the amount that counts. */
-const dividendCost = (prefix, extra) => {
-  $(`${prefix}_div_field`).hidden = !extra;
-  return extra ? parseFloat($(`${prefix}_dividend`).value) || 0 : 0;
+const dividendTyped = (prefix) => parseFloat($(`${prefix}_dividend`).value) || 0;
+const unusedDividendNote = (prefix, extra) => (!extra && dividendTyped(prefix)
+  ? `<br>The dividend amount is not counted: this sale has no shares beyond those purchased.` : "");
+
+/* Both sale windows also show the purchase, so shares bought, buy date, price
+   and fee can be corrected on the spot. prefix is "s" (new sale) or "se". */
+function fillBuyBoxes(prefix, lot, otherSales) {
+  $(`${prefix}_buy_date`).value = lot.purchase_date;
+  $(`${prefix}_buy_shares`).value = lot.shares;
+  $(`${prefix}_buy_price`).value = lot.price;
+  $(`${prefix}_buy_fee`).value = lot.fee;
+  $(`${prefix}_buy_note`).innerHTML = "Change these only if the purchase was entered wrong." +
+    (otherSales ? ` <b>${otherSales} other sale${otherSales === 1 ? "" : "s"}</b> from this purchase will be refigured too.` : "");
+}
+const readBuyBoxes = (prefix, lot) => ({
+  purchase_date: typedOr(`${prefix}_buy_date`, lot.purchase_date),
+  shares: typedOr(`${prefix}_buy_shares`, lot.shares),
+  price: typedOr(`${prefix}_buy_price`, lot.price),
+  fee: parseFloat($(`${prefix}_buy_fee`).value) || 0,
+});
+const costPerShare = (buy) => (buy.shares > 0 ? (buy.shares * buy.price + buy.fee) / buy.shares : 0);
+/* Shares of the purchase open to this sale, by the number bought now showing. */
+const sharesOpen = (buy, soldElsewhere) => Math.max(0, +(buy.shares - soldElsewhere).toFixed(6));
+/* Only what changed on the purchase; nothing at all when nothing did. */
+const purchaseChanges = (buy, lot) => {
+  const changed = onlyChanges(buy, lot);
+  return Object.keys(changed).length ? { purchase: changed } : {};
 };
+const beforePurchaseNote = (days) =>
+  (days < 0 ? `<br><b class="neg">The sale would be before the purchase.</b>` : "");
 const confirmExtra = (sh, available, symbol) => {
   const extra = extraShares(sh, available);
   return !extra || confirm(
@@ -1018,15 +1043,12 @@ function openSell(lot) {
   sellLot = lot;
   $("sellTitle").textContent = `Sell ${lot.symbol} — ${lot.stock_name}`;
   $("s_sale_date").value = todayISO();
-  $("s_sale_date").min = lot.purchase_date;
   $("s_shares").value = lot.shares_remaining || "";
   $("s_price").value = lot.day_close != null ? lot.day_close.toFixed(2) : "";
   $("s_fee").value = 0;
   $("s_dividend").value = 0;
   $("s_notes").value = "";
-  $("s_avail").textContent = lot.is_closed
-    ? `Every share you bought is already sold. Only record another sale here if dividends were reinvested. To correct a sale you already entered, press Cancel, then Change Sale.`
-    : `${num(lot.shares_remaining)} shares left (bought ${prettyDate(lot.purchase_date)} at ${usd(lot.price)}). You can enter more if dividends were reinvested.`;
+  fillBuyBoxes("s", lot, lot.sales.length);
   sellReadout();
   $("sellDlg").showModal();
 }
@@ -1038,18 +1060,24 @@ function sellReadout() {
   const pr = parseFloat($("s_price").value);
   const fee = parseFloat($("s_fee").value) || 0;
   const d = $("s_sale_date").value;
+  const buy = readBuyBoxes("s", lot);
+  const open = sharesOpen(buy, lot.shares_sold);
+  $("s_sale_date").min = buy.purchase_date;
+  $("s_avail").textContent = open
+    ? `${num(open)} shares left. You can enter more if dividends were reinvested.`
+    : `Every share you bought is already sold. Only record another sale here if dividends were reinvested. To correct a sale you already entered, press Cancel, then Change Sale.`;
   if (!(sh > 0) || !(pr >= 0) || !d) {
     $("sellReadout").textContent = "Fill in the date, shares and sale price to preview this sale.";
     return;
   }
   const proceeds = sh * pr - fee;
-  const extra = extraShares(sh, lot.shares_remaining);
-  const divCost = dividendCost("s", extra);
-  const basis = lot.cost_per_share * (sh - extra) + divCost;
+  const extra = extraShares(sh, open);
+  const divCost = extra ? dividendTyped("s") : 0;
+  const basis = costPerShare(buy) * (sh - extra) + divCost;
   const gain = proceeds - basis;
-  const days = Math.round((new Date(d + "T00:00") - new Date(lot.purchase_date + "T00:00")) / 86400000);
+  const days = Math.round((new Date(d + "T00:00") - new Date(buy.purchase_date + "T00:00")) / 86400000);
   const term = days > 365 ? "Long Term" : "Short Term";
-  const left = lot.shares_remaining - sh;
+  const left = open - sh;
   $("sellReadout").innerHTML =
     `Total sale proceeds: <b>${usd(proceeds)}</b>` +
     (fee ? ` &nbsp;(after ${usd(fee)} transaction cost)` : "") +
@@ -1057,25 +1085,30 @@ function sellReadout() {
     `<br>Gain / loss: <b class="${cls(gain)}">${usdSigned(gain)}</b>` +
     `<br>Held ${days} day(s) → <span class="pill ${term === "Long Term" ? "pill-long" : "pill-short"}">${term}</span>` +
     `<br>Shares remaining after this sale: <b>${num(Math.max(0, +left.toFixed(6)))}</b>` +
-    (extra ? extraNote(extra, divCost) : "");
+    (extra ? extraNote(extra, divCost) : unusedDividendNote("s", extra)) +
+    beforePurchaseNote(days);
 }
-["s_shares", "s_price", "s_fee", "s_dividend", "s_sale_date"].forEach((id) => $(id).addEventListener("input", sellReadout));
+["s_shares", "s_price", "s_fee", "s_dividend", "s_sale_date",
+  "s_buy_date", "s_buy_shares", "s_buy_price", "s_buy_fee"].forEach((id) => $(id).addEventListener("input", sellReadout));
 
 $("sellForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const buy = readBuyBoxes("s", sellLot);
   const body = {
     sale_date: $("s_sale_date").value,
     shares_sold: parseFloat($("s_shares").value),
     sale_price: parseFloat($("s_price").value),
     sale_fee: parseFloat($("s_fee").value) || 0,
-    dividend_cost: dividendCost("s", extraShares(parseFloat($("s_shares").value), sellLot.shares_remaining)),
+    dividend_cost: dividendTyped("s"),
     notes: $("s_notes").value.trim(),
+    ...purchaseChanges(buy, sellLot),
   };
-  if (!confirmExtra(body.shares_sold, sellLot.shares_remaining, sellLot.symbol)) return;
+  if (!confirmExtra(body.shares_sold, sharesOpen(buy, sellLot.shares_sold), sellLot.symbol)) return;
   try {
     await api(`/api/lots/${sellLot.id}/sales`, { method: "POST", body: JSON.stringify(body) });
     $("sellDlg").close();
     toast(`Recorded sale of ${body.shares_sold} ${sellLot.symbol}`);
+    CHART.data = null;
     await load();
   } catch (err) {
     toast(err.message, true);
@@ -1266,23 +1299,16 @@ let editSale = null;
 function openSaleEdit(sale) {
   editSale = sale;
   const lot = DATA.lots.find((l) => l.id === sale.lot_id);
-  const others = lot ? lot.sales.filter((x) => x.id !== sale.id).reduce((a, x) => a + x.shares_sold, 0) : 0;
-  editSale.available = lot ? Math.max(0, +(lot.shares - others).toFixed(6)) : sale.shares_sold;
-  editSale.cost_per_share = lot ? lot.cost_per_share : sale.cost_basis / sale.shares_sold;
+  editSale.lot = lot;
+  editSale.soldElsewhere = lot.sales.filter((x) => x.id !== sale.id).reduce((a, x) => a + x.shares_sold, 0);
   $("saleEditTitle").textContent = `Change the ${sale.symbol} sale`;
-  $("saleEditBuy").innerHTML =
-    `Bought ${prettyDate(sale.purchase_date)} at <b>${usd(sale.purchase_price)}</b> a share. ` +
-    `To change the buy date or price, use <em>Change the Purchase…</em>.`;
+  fillBuyBoxes("se", lot, lot.sales.length - 1);
   $("se_sale_date").value = sale.sale_date;
-  // Not when the saved date is already earlier, or the browser would block every save.
-  $("se_sale_date").min = sale.sale_date >= sale.purchase_date ? sale.purchase_date : "";
   $("se_shares").value = sale.shares_sold;
   $("se_price").value = sale.sale_price;
   $("se_fee").value = sale.sale_fee;
   $("se_dividend").value = sale.dividend_cost;
   $("se_notes").value = sale.notes || "";
-  $("se_avail").textContent = `${num(editSale.available)} shares bought and not sold elsewhere. You can enter more if dividends were reinvested.`;
-  $("saleEditLot").hidden = !lot;
   saleEditReadout();
   $("saleEditDlg").showModal();
 }
@@ -1294,43 +1320,50 @@ function saleEditReadout() {
   const pr = typedOr("se_price", s.sale_price);
   const fee = parseFloat($("se_fee").value) || 0;
   const d = typedOr("se_sale_date", s.sale_date);
+  const buy = readBuyBoxes("se", s.lot);
+  const open = sharesOpen(buy, s.soldElsewhere);
+  $("se_avail").textContent = `${num(open)} shares bought and not sold elsewhere. You can enter more if dividends were reinvested.`;
+  // No limit while both dates are as saved: an old mistake there must not block
+  // a fix to something else.
+  $("se_sale_date").min = d !== s.sale_date || buy.purchase_date !== s.purchase_date ? buy.purchase_date : "";
   if (!(sh > 0) || !(pr >= 0) || !d) {
     $("saleEditReadout").textContent = "Fill in the date, shares and sale price to see the result.";
     return;
   }
   const proceeds = sh * pr - fee;
-  const extra = extraShares(sh, s.available);
-  const divCost = dividendCost("se", extra);
-  const basis = s.cost_per_share * (sh - extra) + divCost;
+  const extra = extraShares(sh, open);
+  const divCost = extra ? dividendTyped("se") : 0;
+  const basis = costPerShare(buy) * (sh - extra) + divCost;
   const gain = proceeds - basis;
-  const days = Math.round((new Date(d + "T00:00") - new Date(s.purchase_date + "T00:00")) / 86400000);
+  const days = Math.round((new Date(d + "T00:00") - new Date(buy.purchase_date + "T00:00")) / 86400000);
   const term = days > 365 ? "Long Term" : "Short Term";
   $("saleEditReadout").innerHTML =
     `Cost basis <b>${usd(basis)}</b> · Sale proceeds <b>${usd(proceeds)}</b>` +
     `<br>Gain (loss): <b class="${cls(gain)}">${usdAcct(gain)}</b> · ` +
     `<span class="pill ${term === "Long Term" ? "pill-long" : "pill-short"}">${term}</span>` +
     (term !== s.term ? ` <b class="neg">(was ${esc(s.term)})</b>` : "") +
-    (extra ? extraNote(extra, divCost) : "") +
-    (days < 0 ? `<br><b class="neg">The sale would be before the purchase.</b>` : "");
+    (extra ? extraNote(extra, divCost) : unusedDividendNote("se", extra)) +
+    beforePurchaseNote(days);
 }
-["se_shares", "se_price", "se_fee", "se_dividend", "se_sale_date"].forEach((id) => $(id).addEventListener("input", saleEditReadout));
+["se_shares", "se_price", "se_fee", "se_dividend", "se_sale_date",
+  "se_buy_date", "se_buy_shares", "se_buy_price", "se_buy_fee"].forEach((id) => $(id).addEventListener("input", saleEditReadout));
 
 $("saleEditForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const shares = typedOr("se_shares", editSale.shares_sold);
-  const extra = extraShares(shares, editSale.available);
-  const body = onlyChanges({
+  const buy = readBuyBoxes("se", editSale.lot);
+  const open = sharesOpen(buy, editSale.soldElsewhere);
+  const body = { ...onlyChanges({
     sale_date: typedOr("se_sale_date", editSale.sale_date),
     shares_sold: shares,
     sale_price: typedOr("se_price", editSale.sale_price),
     sale_fee: parseFloat($("se_fee").value) || 0,
-    // The box is hidden without extra shares; what it held is then left alone.
-    dividend_cost: extra ? dividendCost("se", extra) : editSale.dividend_cost,
+    dividend_cost: dividendTyped("se"),
     notes: $("se_notes").value.trim(),
-  }, editSale);
-  // Only ask when this edit adds shares; fixing a fee or a date is not a new sale.
-  if (body.shares_sold > editSale.shares_sold &&
-      !confirmExtra(body.shares_sold, editSale.available, editSale.symbol)) return;
+  }, editSale), ...purchaseChanges(buy, editSale.lot) };
+  // Only ask when this edit adds extra shares; fixing a fee or a date does not.
+  const extraBefore = extraShares(editSale.shares_sold, sharesOpen(editSale.lot, editSale.soldElsewhere));
+  if (extraShares(shares, open) > extraBefore && !confirmExtra(shares, open, editSale.symbol)) return;
   try {
     await api(`/api/sales/${editSale.id}`, { method: "PUT", body: JSON.stringify(body) });
     $("saleEditDlg").close();

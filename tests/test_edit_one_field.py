@@ -58,3 +58,26 @@ def test_a_sale_left_before_its_purchase_is_not_locked(client, ids):
     assert client.put(sale, json={"sale_fee": 5}).status_code == 200
     assert client.put(sale, json={"sale_date": "2025-06-10"}).status_code == 400
     assert client.put(sale, json={"sale_date": "2025-07-02"}).status_code == 200
+
+
+def test_purchase_corrected_from_the_sale_window(client, ids):
+    buy = {"shares": 12.5, "price": 90.0, "fee": 0.0, "purchase_date": "2025-03-05"}
+    assert client.put(f"/api/sales/{ids[1]}", json={"sale_fee": 2.0, "purchase": buy}).status_code == 200
+    assert saved(client) == ({**LOT, **buy}, {**SALE, "sale_fee": 2.0})
+
+
+def test_new_sale_can_correct_its_purchase(client, ids):
+    body = {"sale_date": "2025-02-03", "shares_sold": 1, "sale_price": 9}
+    sales = f"/api/lots/{ids[0]}/sales"
+    assert client.post(sales, json=body).status_code == 400
+    assert client.post(sales, json={**body, "purchase": {"purchase_date": "2025-02-01"}}).status_code == 200
+    assert saved(client)[0] == {**LOT, "purchase_date": "2025-02-01"}
+
+
+def test_sale_and_purchase_are_saved_together_or_not_at_all(client, ids):
+    late = {"sale_fee": 2.0, "purchase": {"price": 1.0, "purchase_date": "2025-07-01"}}
+    assert client.put(f"/api/sales/{ids[1]}", json=late).status_code == 400
+    assert client.put(f"/api/sales/{ids[1]}", json={"purchase": {"shares": 0}}).status_code == 422
+    assert client.post(f"/api/lots/{ids[0]}/sales", json={
+        "sale_date": "2025-06-02", "shares_sold": 1, "sale_price": 1, "purchase": late["purchase"]}).status_code == 400
+    assert saved(client) == (LOT, SALE)

@@ -348,6 +348,14 @@ class SaleEdit(_Edit, SaleIn):
     sale_date: str | None = None
     shares_sold: float | None = Field(default=None, gt=0)
     sale_price: float | None = Field(default=None, ge=0)
+    purchase: LotEdit | None = None     # corrections made in the sale window
+
+    def changes(self) -> dict[str, Any]:
+        return {k: v for k, v in super().changes().items() if k != "purchase"}
+
+
+class SaleNew(SaleIn):
+    purchase: LotEdit | None = None
 
 
 # --------------------------------------------------------------------------
@@ -829,17 +837,28 @@ def _save_changes(conn: sqlite3.Connection, table: str, row_id: int, changes: di
                      (*changes.values(), row_id))
 
 
+def _save_purchase(conn: sqlite3.Connection, lot: sqlite3.Row, edit: LotEdit | None) -> None:
+    changes = edit.changes() if edit else {}
+    if changes.get("stock_name") == "":
+        changes["stock_name"] = changes.get("symbol", lot["symbol"])
+    _save_changes(conn, "lots", lot["id"], changes)
+
+
+def _check_sale_day(sale_day: str, edit: LotEdit | None, bought: str) -> None:
+    """Against the purchase date as it will be once this save is done."""
+    bought = (edit and edit.purchase_date) or bought
+    if sale_day < bought:
+        raise HTTPException(400, f"Sale date cannot be before the purchase date ({bought}).")
+
+
 @app.put("/api/lots/{lot_id}")
 def api_update_lot(lot_id: int, lot: LotEdit):
     """Correct a purchase. Only the fields sent are checked and changed."""
-    changes = lot.changes()
     with db(write=True) as conn:
-        row = conn.execute("SELECT symbol FROM lots WHERE id = ?", (lot_id,)).fetchone()
+        row = conn.execute("SELECT id, symbol FROM lots WHERE id = ?", (lot_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Purchase not found")
-        if changes.get("stock_name") == "":
-            changes["stock_name"] = changes.get("symbol", row["symbol"])
-        _save_changes(conn, "lots", lot_id, changes)
+        _save_purchase(conn, row, lot)
     return {"ok": True}
 
 
@@ -854,14 +873,14 @@ def api_delete_lot(lot_id: int):
 
 
 @app.post("/api/lots/{lot_id}/sales")
-def api_add_sale(lot_id: int, sale: SaleIn):
+def api_add_sale(lot_id: int, sale: SaleNew):
+    """Record a sale, with any corrections to its purchase: both are saved or neither."""
     with db(write=True) as conn:
         lot = conn.execute("SELECT * FROM lots WHERE id = ?", (lot_id,)).fetchone()
         if not lot:
             raise HTTPException(404, "Purchase not found")
-        if sale.sale_date < lot["purchase_date"]:
-            raise HTTPException(400, "Sale date cannot be before the purchase date "
-                                     f"({lot['purchase_date']}).")
+        _check_sale_day(sale.sale_date, sale.purchase, lot["purchase_date"])
+        _save_purchase(conn, lot, sale.purchase)
         # No upper limit on shares: reinvested dividends add to what was bought.
         cur = conn.execute(
             """INSERT INTO sales (lot_id, sale_date, shares_sold, sale_price, sale_fee,
@@ -875,21 +894,22 @@ def api_add_sale(lot_id: int, sale: SaleIn):
 
 @app.put("/api/sales/{sale_id}")
 def api_update_sale(sale_id: int, sale: SaleEdit):
-    """Correct a recorded sale. Only the fields sent are checked and changed. The
-    buy side (date, price) belongs to the purchase and is edited there."""
+    """Correct a recorded sale. Only the fields sent are checked and changed.
+    The buy side belongs to the purchase, so `purchase` changes every sale from it."""
     changes = sale.changes()
     with db(write=True) as conn:
         row = conn.execute(
-            """SELECT l.purchase_date, s.sale_date FROM sales s
+            """SELECT l.id, l.symbol, l.purchase_date, s.sale_date FROM sales s
                JOIN lots l ON l.id = s.lot_id WHERE s.id = ?""", (sale_id,)
         ).fetchone()
         if not row:
             raise HTTPException(404, "Sale not found")
         # A date that is already wrong must not stop a fix to something else.
         day = changes.get("sale_date", row["sale_date"])
-        if day != row["sale_date"] and day < row["purchase_date"]:
-            raise HTTPException(400, "Sale date cannot be before the purchase date "
-                                     f"({row['purchase_date']}).")
+        bought = (sale.purchase and sale.purchase.purchase_date) or row["purchase_date"]
+        if day != row["sale_date"] or bought != row["purchase_date"]:
+            _check_sale_day(day, sale.purchase, row["purchase_date"])
+        _save_purchase(conn, row, sale.purchase)
         _save_changes(conn, "sales", sale_id, changes)
     return {"ok": True}
 

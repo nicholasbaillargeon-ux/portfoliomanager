@@ -307,11 +307,19 @@ const sro = $("sellReadout").textContent;
 check("sell previews proceeds", sro.includes("$4,000.00"), sro.replace(/\s+/g, " ").slice(0, 120));
 check("sell previews the tax term", /Long Term|Short Term/.test(sro));
 check("sell previews shares remaining", sro.includes("Shares remaining"));
-check("no dividend box for an ordinary sale", $("s_div_field").hidden);
+check("the dividend box always shows", !$("s_dividend").closest("[hidden]"));
+$("s_dividend").value = "170"; fire($("s_dividend"), "input");
+check("a dividend amount with no extra shares is said not to count", /not counted/.test($("sellReadout").textContent));
+{
+  const bought = $("s_buy_shares").value;
+  check("sell window shows the purchase", $("s_buy_date").value !== "" && +bought > 0 && $("s_buy_price").value !== "");
+  $("s_buy_shares").value = "4"; fire($("s_buy_shares"), "input");
+  check("fewer shares purchased turns the rest into extra shares", /more than you bought/.test($("sellReadout").textContent));
+  $("s_buy_shares").value = bought; fire($("s_buy_shares"), "input");
+}
 $("s_shares").value = "99999"; fire($("s_shares"), "input");
 check("selling past the shares bought is explained", /more than you bought.*reinvested dividends/.test($("sellReadout").textContent));
 check("the form accepts more shares than were bought", $("s_shares").checkValidity());
-check("the dividend box appears with extra shares", !$("s_div_field").hidden);
 $("s_dividend").value = "170"; fire($("s_dividend"), "input");
 check("the dividend amount is shown as the cost", /which cost \$170\.00/.test($("sellReadout").textContent));
 {
@@ -785,7 +793,7 @@ console.log("\n--- day card, capital gains report, printing ---");
         open();
         for (const b of boxes) if (b !== id) $(b).value = "";
         // Emptying these is a real edit (no fee, no note), so leave them as saved.
-        for (const [b, f] of [["se_fee", "sale_fee"], ["se_notes", "notes"], ["e_fee", "fee"], ["e_notes", "notes"]])
+        for (const [b, f] of [["se_fee", "sale_fee"], ["se_notes", "notes"], ["e_fee", "fee"], ["e_notes", "notes"], ["se_buy_fee", "fee"]])
           if (b !== id && $(form).contains($(b))) $(b).value = was[f];
         $(id).value = value; fire($(id), "input"); fire($(id), "change");
         if (/date/.test(id)) await sleep(2000);        // give a price lookup time to interfere
@@ -804,7 +812,12 @@ console.log("\n--- day card, capital gains report, printing ---");
     await alone("sale", () => row("salesBody").querySelector("[data-editsale]").click(), "saleEditForm",
       ["se_sale_date", "se_shares", "se_price"], mine,
       [["se_fee", "sale_fee", "7.5"], ["se_price", "sale_price", "381"], ["se_shares", "shares_sold", "45"],
-       ["se_sale_date", "sale_date", "2026-08-03"], ["se_notes", "notes", "checked"]]);
+       ["se_sale_date", "sale_date", "2026-08-03"], ["se_notes", "notes", "checked"],
+       ["se_dividend", "dividend_cost", "12"]]);
+    await alone("purchase (from the sale window)", () => row("salesBody").querySelector("[data-editsale]").click(),
+      "saleEditForm", ["se_sale_date", "se_shares", "se_price", "se_buy_date", "se_buy_shares", "se_buy_price"], lotOf,
+      [["se_buy_fee", "fee", "2.5"], ["se_buy_price", "price", "402"], ["se_buy_shares", "shares", "56"],
+       ["se_buy_date", "purchase_date", "2026-04-03"]]);
     await alone("purchase", () => row("holdingsBody").querySelector("[data-edit]").click(), "editForm",
       ["e_symbol", "e_purchase_date", "e_shares", "e_price"], lotOf,
       [["e_fee", "fee", "3.5"], ["e_price", "price", "401"], ["e_shares", "shares", "55"],
@@ -820,7 +833,7 @@ console.log("\n--- day card, capital gains report, printing ---");
     check("and the edit is saved", mine(await get()).sale_fee === 8);
     await jsonPut(`/api/lots/${before.lot_id}`, Object.fromEntries(
       ["purchase_date", "shares", "price", "fee", "notes"].map((k) => [k, lotBefore[k]])));
-    await jsonPut(`/api/sales/${before.id}`, { sale_date: before.sale_date, shares_sold: 50, notes: before.notes });
+    await jsonPut(`/api/sales/${before.id}`, { sale_date: before.sale_date, shares_sold: 50, notes: before.notes, dividend_cost: 0 });
     await w.load();
 
     // With two sales on one purchase, Change Sale lists them to pick from.
@@ -849,7 +862,7 @@ console.log("\n--- day card, capital gains report, printing ---");
   d.querySelectorAll("#gainsBody tr")[1].querySelector("[data-editsale]").click();
   check("Change opens the sale dialog filled in",
     $("saleEditDlg").open && $("se_sale_date").value === "2026-08-01" && $("se_price").value === "380");
-  check("dialog shows the purchase it came from", /04\/01\/2026/.test($("saleEditBuy").textContent));
+  check("dialog shows the purchase it came from", $("se_buy_date").value === "2026-04-01" && $("se_buy_price").value === "400");
   $("se_shares").value = "20"; fire($("se_shares"), "input");
   $("se_price").value = "450"; fire($("se_price"), "input");
   check("dialog previews the new gain", /\$1,000\.00/.test($("saleEditReadout").textContent), $("saleEditReadout").textContent);

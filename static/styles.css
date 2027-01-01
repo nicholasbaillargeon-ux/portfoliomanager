@@ -614,6 +614,9 @@ button:disabled:hover { background: var(--panel); border-color: var(--line); }
 .field .hint { font-size: 12.5px; color: var(--ink-soft); font-weight: 400; }
 .field[hidden] { display: none; }
 .span-all { grid-column: 1 / -1; }
+.buy-side { border: 1px solid var(--line); border-radius: 11px; padding: 6px 14px 14px; margin: 18px 0 0; min-width: 0; }
+.buy-side legend { font-weight: 700; padding: 0 6px; }
+.buy-side > .hint { font-size: 13.5px; color: var(--ink-soft); margin: 0 0 10px; }
 
 input, select, textarea {
   font: inherit;
@@ -849,6 +852,9 @@ dialog h3 {
 dialog .dlg-body { padding: 20px; }
 dialog .dlg-body.table-scroll { max-height: 60vh; }
 dialog .dlg-foot {
+  position: sticky;            /* Save stays in reach when the window is taller than the screen */
+  bottom: 0;
+  z-index: 1;
   padding: 14px 20px;
   background: var(--panel-2);
   box-shadow: inset 0 1px 0 var(--line);
