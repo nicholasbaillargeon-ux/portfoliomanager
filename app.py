@@ -1397,6 +1397,7 @@ def open_link(body: OpenIn, req: Request, res: Response):
 CSV_COLUMNS = [
     ("stock_name", "Stock Name"),
     ("symbol", "Symbol"),
+    ("account_label", "Broker Account"),
     ("purchase_date", "Purchase Date"),
     ("shares", "Shares Purchased"),
     ("price", "Purchase Price"),

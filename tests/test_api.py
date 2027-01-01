@@ -206,9 +206,9 @@ def test_holdings_csv_has_every_requested_column(client, buy, sell):
     rows = _rows(r.text)
     assert len(rows) == 1
     row = rows[0]
-    for gone in ["Broker Account", "Transaction Cost", "Real-Time Price"]:
+    for gone in ["Transaction Cost", "Real-Time Price"]:
         assert gone not in row
-    for col in ["Stock Name", "Symbol", "Purchase Date",
+    for col in ["Stock Name", "Symbol", "Broker Account", "Purchase Date",
                 "Shares Purchased", "Purchase Price", "Current Price",
                 "Daily Gain/Loss", "Overall Gain/Loss %", "Overall Gain/Loss", "Shares Sold",
                 "Shares Remaining", "Total Sale Proceeds", "Realized Gain/Loss",

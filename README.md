@@ -69,7 +69,7 @@ purchase date and cost — which is what the tax rules actually care about.
 | Stock name | "Stock" column (under the symbol) — searchable by name when adding |
 | Stock symbol | "Stock" column, bold |
 | How the overall market is doing | DJIA, S&P 500 and NASDAQ across the top: the level, and the points gained or lost |
-| Broker trading account (e.g. *Fidelity Joint Brokerage ...4821*) | optional — kept with the purchase, shown on the Sales tab |
+| Broker trading account (e.g. *Fidelity Joint Brokerage ...4821*) | optional — "Broker Account" on the Lots/Holdings and Sales tabs |
 | Stock purchase date | "Buy Date" |
 | Number of shares purchased | "Shares Bought" |
 | Stock purchase price | "Buy Price" |
@@ -272,7 +272,7 @@ Sales tab, and the value-over-time chart.
 - **Lots/Holdings** counts both on its tab: 57/31 is 57 purchases (lots) of 31
   different stocks, sold-out ones included. Stocks are numbered 1 to 31 in A-Z order;
   every lot of a stock shares its number, and sorting or searching never changes it.
-- **Column groups** head the table. The Holdings table is fifteen columns wide;
+- **Column groups** head the table. The Holdings table is sixteen columns wide;
   the grey strip above the column names says what each run of columns is about
   (*The Purchase*, *Today*, *Since You Bought It*, *Shares*, *Sales & Taxes*).
   When the market has not opened yet today, *Today* names the day the prices are

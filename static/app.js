@@ -421,7 +421,7 @@ function renderHoldings() {
     if (show === "open" && l.is_closed) return false;
     if (show === "closed" && !l.is_closed) return false;
     if (!q) return true;
-    return `${l.symbol} ${l.stock_name} ${l.notes}`.toLowerCase().includes(q);
+    return `${l.symbol} ${l.stock_name} ${l.account_label} ${l.notes}`.toLowerCase().includes(q);
   });
   rows = sortRows(rows, sortState.holdings);
   const numbers = stockNumbers();
@@ -443,6 +443,7 @@ function renderHoldings() {
       const tone = (v) => (l.is_closed ? "muted" : cls(v));
       return `<tr class="${l.is_closed ? "closed" : ""}">
         <td class="ta-l"><span class="stock-no">${numbers.get(l.symbol)}.</span> <span class="sym">${esc(l.symbol)}</span><br><span class="name">${esc(l.stock_name)}</span></td>
+        <td class="ta-l">${esc(l.account_label)}</td>
         <td>${prettyDate(l.purchase_date)}</td>
         <td>${num(l.shares)}</td>
         <td>${usd(l.price)}</td>
@@ -484,7 +485,7 @@ function renderHoldings() {
   $("holdingsFoot").innerHTML = rows.length
     ? `<tr>
         <td class="ta-l">${rows.length} row(s)${skipped ? `<div class="name">${skipped} with no price, not counted</div>` : ""}</td>
-        <td></td><td></td><td></td>
+        <td></td><td></td><td></td><td></td>
         <td>${usd(cost)}</td>
         <td></td>
         <td class="${cls(dayTotal)}">${usdSigned(dayTotal)}</td>

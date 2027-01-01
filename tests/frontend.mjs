@@ -85,7 +85,8 @@ const hRows = [...d.querySelectorAll("#holdingsBody tr")];
 check("holdings rows rendered", hRows.length === 2, `got ${hRows.length}`);
 const aapl = hRows.find((r) => r.textContent.includes("AAPL"));
 const msft = hRows.find((r) => r.textContent.includes("MSFT"));
-check("broker account is not in the holdings table", !$("holdingsTable").textContent.includes("Fidelity"));
+check("each holding shows its broker account",
+  aapl?.children[1].textContent === "Fidelity Joint Brokerage ...1234" && msft?.children[1].textContent === "Schwab IRA ...9988");
 check("long-term holding tagged Long Term", aapl?.textContent.includes("Long Term"));
 check("open lot has a Sell button", !!aapl?.querySelector("[data-sell]"));
 check("fully-sold lot marked Sold Out", msft?.textContent.includes("Sold Out"));
@@ -94,7 +95,7 @@ check("holdings footer totals row", $("holdingsFoot").textContent.includes("row(
 {
   const heads = [...d.querySelectorAll("#holdingsTable thead tr:not(.colgroups) th")].map((t) => t.innerHTML.replace(/<br>/g, " "));
   check("holdings columns are the requested ones", heads.join("|") ===
-    "Stock|Buy Date|Shares Bought|Buy Price|Total Cost|Current Price|Daily Gain/Loss|Overall Gain/Loss %|Overall Gain/Loss $|Market Value|Shares Sold|Shares Left|Realized|Term Today|Actions",
+    "Stock|Broker Account|Buy Date|Shares Bought|Buy Price|Total Cost|Current Price|Daily Gain/Loss|Overall Gain/Loss %|Overall Gain/Loss $|Market Value|Shares Sold|Shares Left|Realized|Term Today|Actions",
     heads.join("|"));
   const at = (row, name) => row.children[heads.indexOf(name)].textContent.trim();
   check("the current price shows the stock's move",
@@ -476,7 +477,7 @@ console.log("\n--- layout: navigation and hierarchy ---");
   }
   check("sales tab shows its row count", $("countSales").textContent === "2", $("countSales").textContent);
 
-  // Fifteen columns are only readable because they are grouped.
+  // Sixteen columns are only readable because they are grouped.
   const groups = [...d.querySelectorAll("#holdingsTable tr.colgroups th")];
   check("holdings columns are grouped", groups.length === 7, `got ${groups.length}`);
   check("group colspans cover every column",
