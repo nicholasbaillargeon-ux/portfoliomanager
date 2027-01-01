@@ -404,21 +404,27 @@ check("changing shares updates the cost preview",
   /200 shares/.test($("editReadout").textContent), $("editReadout").textContent.slice(0, 70));
 $("e_shares").value = "100"; fire($("e_shares"), "input");
 
-// Changing the purchase date must refetch that day's price AND re-classify the sale.
+// Changing the purchase date re-classifies the sale and leaves the saved price alone.
 const priceBefore = $("e_price").value;
 $("e_purchase_date").value = "2026-03-02";     // recent -> the 2026 sale becomes Short Term
 fire($("e_purchase_date"), "change");
 await sleep(4500);
-check("changing the date refetches that day's closing price",
-  $("e_price").value !== priceBefore && parseFloat($("e_price").value) > 0,
+check("changing the date keeps the saved price",
+  $("e_price").value === priceBefore,
   `${priceBefore} -> ${$("e_price").value}`);
-check("price hint names the date used",
-  /closed at|market was closed/i.test($("e_priceHint").textContent), $("e_priceHint").textContent);
+check("that day's closing price is shown for reference",
+  /AAPL closed at \$[\d.,]+ on 03\/02\/2026\. Your price was not changed/.test($("e_priceHint").textContent), $("e_priceHint").textContent);
 check("readout flags that the sale's tax term would change",
   /Short Term/.test($("editReadout").textContent) && /\(was Long Term\)/.test($("editReadout").textContent),
   $("editReadout").textContent.replace(/\s+/g, " ").slice(-140));
 
-// A hand-typed price still wins.
+$("e_symbol").value = "MSFT"; fire($("e_symbol"), "change");
+await sleep(2500);
+check("changing the stock keeps the saved price too",
+  $("e_price").value === priceBefore && /MSFT/.test($("e_priceHint").textContent), $("e_priceHint").textContent);
+$("e_symbol").value = "AAPL";
+
+// A hand-typed price stays as well.
 $("e_price").value = "99.99"; fire($("e_price"), "input");
 $("e_purchase_date").value = "2026-03-03"; fire($("e_purchase_date"), "change");
 await sleep(2500);
@@ -781,7 +787,8 @@ console.log("\n--- day card, capital gains report, printing ---");
         // Emptying these is a real edit (no fee, no note), so leave them as saved.
         for (const [b, f] of [["se_fee", "sale_fee"], ["se_notes", "notes"], ["e_fee", "fee"], ["e_notes", "notes"]])
           if (b !== id && $(form).contains($(b))) $(b).value = was[f];
-        $(id).value = value; fire($(id), "input");
+        $(id).value = value; fire($(id), "input"); fire($(id), "change");
+        if (/date/.test(id)) await sleep(2000);        // give a price lookup time to interfere
         if (!$(form).checkValidity()) wrong.push(`${field}: blocked`);
         $(form).dispatchEvent(new w.Event("submit", { cancelable: true }));
         await sleep(700);

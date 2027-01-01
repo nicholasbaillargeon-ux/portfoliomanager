@@ -883,8 +883,7 @@ const addSearch = attachSymbolSearch("a_search", "a_results", async (r) => {
 attachSymbolSearch("e_search", "e_results", async (r) => {
   $("e_symbol").value = r.symbol;
   $("e_stock_name").value = r.name;
-  editPriceTouched = false;        // a different stock: refill the price to match
-  await editFillHistoricalPrice();
+  await editShowHistoricalPrice();
 });
 
 /** Look up the current price for a symbol, and note what it is trading at now. */
@@ -1103,40 +1102,29 @@ const onlyChanges = (now, saved) =>
    against it. Keep the whole dialog in step as the fields change, and show what
    the change actually does before it is saved. */
 
-let editPriceTouched = false;
 let editPriceSeq = 0;
 
-/** Refill the purchase price from the close on whatever date/symbol is showing. */
-async function editFillHistoricalPrice() {
+/** Say what the stock closed at on the date showing. For reference only: the
+    price in the box is what was paid, and only the user changes it. */
+async function editShowHistoricalPrice() {
   const sym = $("e_symbol").value.trim().toUpperCase();
   const day = $("e_purchase_date").value;
   const hint = $("e_priceHint");
-  if (!sym || !day) return;
-  if (editPriceTouched && $("e_price").value) {
-    hint.textContent = "Using the price you typed.";
-    editReadout();
-    return;
-  }
-
   const mine = ++editPriceSeq;
+  editReadout();
+  if (!sym || !day) { hint.innerHTML = "&nbsp;"; return; }
+
   hint.textContent = `Looking up ${sym} on ${prettyDate(day)}…`;
+  let said;
   try {
     const r = await api(`/api/price-on?symbol=${encodeURIComponent(sym)}&date=${encodeURIComponent(day)}`);
-    if (mine !== editPriceSeq) return;
-    if (r.price == null) {
-      hint.textContent = r.error || `No closing price for ${sym} on ${prettyDate(day)}.`;
-      editReadout();
-      return;
-    }
-    $("e_price").value = r.price.toFixed(2);
-    editPriceTouched = false;
-    hint.textContent = r.exact
-      ? `${sym} closed at ${usd(r.price)} on ${prettyDate(r.used_date)}.`
-      : r.note;
-    editReadout();
+    said = r.price == null
+      ? r.error || `No closing price for ${sym} on ${prettyDate(day)}.`
+      : `${sym} closed at ${usd(r.price)} on ${prettyDate(r.used_date)}.`;
   } catch (e) {
-    if (mine === editPriceSeq) hint.textContent = "Could not reach Yahoo Finance — type the price yourself.";
+    said = "Could not look up that day's closing price.";
   }
+  if (mine === editPriceSeq) hint.textContent = `${said} Your price was not changed.`;
 }
 
 /** Show what this edit does to the cost, the gain, and every recorded sale. */
@@ -1207,10 +1195,7 @@ function editReadout() {
 
 function openEdit(lot) {
   editLot = lot;
-  // Start from the saved price (openEdit never re-fetches), but leave the flag
-  // clear so that changing the date or the stock DOES refill it. It only latches
-  // once the user types a price of their own.
-  editPriceTouched = false;
+  editPriceSeq++;               // a lookup still running belongs to the last one opened
   $("e_priceHint").innerHTML = "&nbsp;";
   $("e_search").value = "";
   $("e_results").hidden = true;
@@ -1228,14 +1213,9 @@ function openEdit(lot) {
 }
 
 // Any field that feeds the maths re-runs the preview; changing the stock or the
-// date also re-fetches the closing price for that day.
-["e_shares", "e_fee"].forEach((id) => $(id).addEventListener("input", editReadout));
-$("e_price").addEventListener("input", () => { editPriceTouched = true; editReadout(); });
-$("e_purchase_date").addEventListener("change", editFillHistoricalPrice);
-$("e_symbol").addEventListener("change", () => {
-  editPriceTouched = false;     // a different stock: its old price is meaningless
-  editFillHistoricalPrice();
-});
+// date also shows that day's closing price beside the saved one.
+["e_shares", "e_price", "e_fee"].forEach((id) => $(id).addEventListener("input", editReadout));
+["e_purchase_date", "e_symbol"].forEach((id) => $(id).addEventListener("change", editShowHistoricalPrice));
 
 $("editForm").addEventListener("submit", async (e) => {
   e.preventDefault();

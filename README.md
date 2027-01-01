@@ -244,12 +244,13 @@ curl -s http://192.168.1.149:8100/api/snapshots | python3 -m json.tool
 
 ### Fix a mistake
 Click **Edit** on any row to change it, or **Delete This Purchase** to remove it
-entirely. On the Sales tab, each sale has its own **Delete** button; on the Capital
-Gains tab each sale can also be changed.
+entirely. **Change Sale** on a row corrects a sale from it; the Sales and Capital
+Gains tabs have **Change** and **Delete** on every sale. Any one field can be changed
+by itself, and everything you leave alone stays as it was.
 
 **Editing keeps everything in step.** Change the purchase date (or the stock) and
-the purchase price re-fills itself with that day's actual close, exactly as it does
-when adding. A panel at the bottom of the Edit window shows, before you save:
+that day's actual close is shown for reference, but the saved price stays until you
+type another. A panel at the bottom of the Edit window shows, before you save:
 
 - the new total cost and cost per share
 - how many shares would remain after the sales already recorded
@@ -258,7 +259,7 @@ when adding. A panel at the bottom of the Edit window shows, before you save:
   flips a sale from Short Term to Long Term (or back), it says so in red
 - whether a sale would end up dated before the purchase
 
-Type your own price and the app stops overwriting it. Once saved, every derived
+Once saved, every derived
 number updates together: the row, the scorecards, the Short/Long Term totals, the
 Sales tab, and the value-over-time chart.
 
@@ -416,7 +417,7 @@ table view, plus save / load / clear — round-trip fidelity, malformed-file
 rejection, atomic all-or-nothing loads, automatic snapshots and undo, and the
 historical price lookup — weekends, market holidays, future dates, and never
 overwriting a price you typed yourself; and edit-cascade — changing a purchase
-date re-prices the lot, re-costs its sales and flips their tax term.
+date keeps the saved price, re-costs its sales and flips their tax term.
 
 Performance at 500 lots (roughly 10× a realistic portfolio):
 
