@@ -659,7 +659,17 @@ console.log("\n--- day card, capital gains report, printing ---");
 
   d.querySelector('.tab[data-tab="gains"]').click();
   check("Capital Gains tab opens its panel", !$("tab-gains").hidden && $("tab-holdings").hidden);
-  const year = String(Math.max(2026, new Date().getFullYear()));
+  // The sample sales are from 2026, so the page's clock is held there: these
+  // checks must not depend on the year they happen to run in.
+  const year = "2026";
+  w.eval(`window.RealDate = Date;
+    window.clockTo = (at) => {
+      const shift = at - RealDate.now();
+      Date = class extends RealDate {
+        constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + shift); }
+      };
+    };
+    clockTo(+new RealDate(${year}, 11, 30, 12)); render();`);
   check("report defaults to this year and is titled for it",
     $("gYear").value === year && $("gainsTitle").textContent === `${year} Capital Gains/Losses`,
     $("gainsTitle").textContent);
@@ -694,14 +704,7 @@ console.log("\n--- day card, capital gains report, printing ---");
 
   // Set the page's clock to just before New Year and let its own timer fire.
   const next = String(+year + 1);
-  w.eval(`window.RealDate = Date;
-    window.clockTo = (at) => {
-      const shift = at - RealDate.now();
-      Date = class extends RealDate {
-        constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + shift); }
-      };
-    };
-    clockTo(+new RealDate(${next}, 0, 1) - 700); startYearTimer();`);
+  w.eval(`clockTo(+new RealDate(${next}, 0, 1) - 700); startYearTimer();`);
   await sleep(300);
   check("report stays on the old year until midnight", $("gYear").value === year);
   await sleep(1000);
@@ -726,6 +729,67 @@ console.log("\n--- day card, capital gains report, printing ---");
   w.dispatchEvent(new w.Event("afterprint"));
   check("dark mode comes back after printing", d.documentElement.getAttribute("data-theme") === "dark");
   d.documentElement.setAttribute("data-theme", "light");
+
+  // A recorded sale can be corrected from every place it is listed, and adding a
+  // fee to a sold-out stock needs nothing else typed and no questions answered.
+  {
+    const get = async () => (await fetch(BASE + "/api/portfolio")).json();
+    const save = async () => {
+      $("saleEditForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
+      await sleep(1500);
+    };
+    const row = (body) => [...d.querySelectorAll(`#${body} tr`)].find((r) => r.textContent.includes("MSFT"));
+    const realConfirm = w.confirm;
+    let asked = 0;
+    w.confirm = () => { asked++; return true; };
+    const before = (await get()).sales.find((s) => s.symbol === "MSFT");
+
+    row("holdingsBody").querySelector("[data-sell]").click();
+    check("Sell More on a sold-out stock points to Change Sale", /Change Sale/.test($("s_avail").textContent));
+    $("sellDlg").close();
+
+    row("holdingsBody").querySelector("[data-changesale]").click();
+    check("Change Sale on a sold-out stock opens that sale with its shares filled in",
+      $("saleEditDlg").open && $("se_shares").value === "50" && $("saleEditForm").checkValidity());
+    $("se_fee").value = "9.95"; fire($("se_fee"), "input");
+    await save();
+    let now = (await get()).sales.filter((s) => s.symbol === "MSFT");
+    check("adding a fee changes only the fee, and adds no second sale",
+      now.length === 1 && now[0].sale_fee === 9.95 && now[0].shares_sold === 50 &&
+      now[0].sale_price === before.sale_price && now[0].sale_date === before.sale_date, JSON.stringify(now));
+    check("no dividend question when the shares are untouched", asked === 0, asked);
+
+    row("salesBody").querySelector("[data-editsale]").click();
+    check("Sales tab has a Change button", $("saleEditDlg").open && $("se_fee").value === "9.95");
+    $("se_shares").value = "60"; fire($("se_shares"), "input");
+    await save();
+    check("raising the shares past those bought still asks", asked === 1, asked);
+    row("salesBody").querySelector("[data-editsale]").click();
+    $("se_fee").value = "5"; fire($("se_fee"), "input");
+    await save();
+    check("a fee on a sale with dividend shares does not ask again", asked === 1, asked);
+
+    // With two sales on one purchase, Change Sale lists them to pick from.
+    const extra = await (await fetch(`${BASE}/api/lots/${before.lot_id}/sales`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sale_date: "2026-08-02", shares_sold: 0.000001, sale_price: 380, sale_fee: 0 }) })).json();
+    await w.load();
+    row("holdingsBody").querySelector("[data-changesale]").click();
+    check("several sales: a list with a Change button each",
+      $("salesDlg").open && $("salesDlgBody").querySelectorAll("[data-editsale]").length === 2);
+    check("a tiny sale does not read as 0 shares", $("salesDlgBody").textContent.includes("0.000001"));
+    $("salesDlgBody").querySelector(`[data-editsale="${extra.id}"]`).click();
+    check("picking one swaps the list for that sale",
+      !$("salesDlg").open && $("saleEditDlg").open && parseFloat($("se_shares").value) === 0.000001);
+    $("saleEditDlg").close();
+
+    // Put things back for the checks below.
+    await fetch(`${BASE}/api/sales/${extra.id}`, { method: "DELETE" });
+    await fetch(`${BASE}/api/sales/${before.id}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sale_date: before.sale_date, shares_sold: 50, sale_price: before.sale_price, sale_fee: 0 }) });
+    w.confirm = realConfirm;
+    await w.load();
+  }
 
   // Change a sale from the report: the row, totals and holdings all follow.
   d.querySelectorAll("#gainsBody tr")[1].querySelector("[data-editsale]").click();

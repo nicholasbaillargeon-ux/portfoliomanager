@@ -19,7 +19,8 @@ const usdSigned = (v) =>
 const num = (v, d = 4) =>
   v === null || v === undefined || Number.isNaN(v)
     ? "—"
-    : Number(v).toLocaleString("en-US", { maximumFractionDigits: d });
+    // A real but tiny share count must not read as "0".
+    : Number(v).toLocaleString("en-US", { maximumFractionDigits: d === 4 && v && Math.abs(v) < 0.00005 ? 6 : d });
 
 const pct = (v) => (v === null || v === undefined || Number.isNaN(v) ? "" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
 
@@ -464,7 +465,8 @@ function renderHoldings() {
           ${l.is_closed
             ? `<button class="btn-sm" data-sell="${l.id}" title="Sell shares that came from reinvested dividends">Sell More</button>`
             : `<button class="btn-sm btn-primary" data-sell="${l.id}">Sell</button>`}
-          <button class="btn-sm" data-edit="${l.id}">Edit</button>
+          ${l.sales.length ? `<button class="btn-sm" data-changesale="${l.id}" title="Correct the date, shares, price or transaction cost of a sale">Change Sale</button>` : ""}
+          <button class="btn-sm" data-edit="${l.id}" title="Correct the purchase">Edit</button>
         </td>
       </tr>`;
     })
@@ -532,7 +534,10 @@ function renderSales() {
       <td class="${cls(s.gain)}">${usdSigned(s.gain)}<div class="name">${pct(s.gain_pct)}</div></td>
       <td>${num(s.days_held, 0)}</td>
       <td><span class="pill ${s.term === "Long Term" ? "pill-long" : "pill-short"}">${s.term}</span></td>
-      <td><button class="btn-sm btn-danger" data-delsale="${s.id}">Delete</button></td>
+      <td style="white-space:nowrap">
+        <button class="btn-sm" data-editsale="${s.id}">Change</button>
+        <button class="btn-sm btn-danger" data-delsale="${s.id}">Delete</button>
+      </td>
     </tr>`
     )
     .join("");
@@ -1020,7 +1025,9 @@ function openSell(lot) {
   $("s_fee").value = 0;
   $("s_dividend").value = 0;
   $("s_notes").value = "";
-  $("s_avail").textContent = `${num(lot.shares_remaining)} shares left (bought ${prettyDate(lot.purchase_date)} at ${usd(lot.price)}). You can enter more if dividends were reinvested.`;
+  $("s_avail").textContent = lot.is_closed
+    ? `Every share you bought is already sold. Only record another sale here if dividends were reinvested. To correct a sale you already entered, press Cancel, then Change Sale.`
+    : `${num(lot.shares_remaining)} shares left (bought ${prettyDate(lot.purchase_date)} at ${usd(lot.price)}). You can enter more if dividends were reinvested.`;
   sellReadout();
   $("sellDlg").showModal();
 }
@@ -1326,7 +1333,9 @@ $("saleEditForm").addEventListener("submit", async (e) => {
     dividend_cost: dividendCost("se", extraShares(parseFloat($("se_shares").value), editSale.available)),
     notes: $("se_notes").value.trim(),
   };
-  if (!confirmExtra(body.shares_sold, editSale.available, editSale.symbol)) return;
+  // Only ask when this edit adds shares; fixing a fee or a date is not a new sale.
+  if (body.shares_sold > editSale.shares_sold &&
+      !confirmExtra(body.shares_sold, editSale.available, editSale.symbol)) return;
   try {
     await api(`/api/sales/${editSale.id}`, { method: "PUT", body: JSON.stringify(body) });
     $("saleEditDlg").close();
@@ -1378,7 +1387,7 @@ function openLotSales(lot) {
   $("salesDlgTitle").textContent = `${lot.symbol} — sales from the ${prettyDate(lot.purchase_date)} purchase`;
   $("salesDlgBody").innerHTML = `<table><thead><tr>
       <th class="no-sort ta-l">Sale Date</th><th class="no-sort">Shares</th><th class="no-sort">Price</th>
-      <th class="no-sort">Proceeds</th><th class="no-sort">Gain/Loss</th><th class="no-sort">Term</th>
+      <th class="no-sort">Proceeds</th><th class="no-sort">Gain/Loss</th><th class="no-sort">Term</th><th class="no-sort"></th>
     </tr></thead><tbody>${lot.sales
       .map(
         (s) => `<tr>
@@ -1388,6 +1397,7 @@ function openLotSales(lot) {
         <td>${usd(s.proceeds)}</td>
         <td class="${cls(s.gain)}">${usdSigned(s.gain)}</td>
         <td><span class="pill ${s.term === "Long Term" ? "pill-long" : "pill-short"}">${s.term}</span></td>
+        <td><button type="button" class="btn-sm" data-editsale="${s.id}">Change</button></td>
       </tr>`
       )
       .join("")}</tbody></table>`;
@@ -1912,7 +1922,7 @@ $("clearGo").addEventListener("click", async () => {
 /* ------------------------------------------------------- event delegation */
 
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-sell],[data-edit],[data-sales],[data-delsale],[data-editsale],[data-print],[data-close]");
+  const t = e.target.closest("[data-sell],[data-edit],[data-sales],[data-delsale],[data-editsale],[data-changesale],[data-print],[data-close]");
   if (!t) return;
   if (t.dataset.close !== undefined) {
     t.closest("dialog").close();
@@ -1922,7 +1932,16 @@ document.addEventListener("click", async (e) => {
     window.print();
     return;
   }
-  if (t.dataset.editsale) openSaleEdit(DATA.sales.find((x) => x.id == t.dataset.editsale));
+  if (t.dataset.editsale) {
+    if ($("salesDlg").open) $("salesDlg").close();
+    openSaleEdit(DATA.sales.find((x) => x.id == t.dataset.editsale));
+  }
+  if (t.dataset.changesale) {
+    // One sale opens straight away; with several, the list says which is which.
+    const lot = DATA.lots.find((l) => l.id == t.dataset.changesale);
+    if (lot.sales.length === 1) openSaleEdit(DATA.sales.find((x) => x.id === lot.sales[0].id));
+    else openLotSales(lot);
+  }
   if (t.dataset.sell) openSell(DATA.lots.find((l) => l.id == t.dataset.sell));
   if (t.dataset.edit) openEdit(DATA.lots.find((l) => l.id == t.dataset.edit));
   if (t.dataset.sales) {
