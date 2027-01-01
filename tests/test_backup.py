@@ -261,8 +261,10 @@ def test_restored_lots_are_validated_like_typed_ones(client, backups):
 
 def test_a_backup_with_dividend_shares_sold_loads_again(client, buy, sell, backups):
     lot = buy(symbol="KO", purchase_date="2021-03-15", shares=100, price=50, fee=0)
-    sell(lot, sale_date="2024-06-01", shares=103.2, price=60, fee=0)
+    client.post(f"/api/lots/{lot}/sales", json={"sale_date": "2024-06-01", "shares_sold": 103.2,
+                                                "sale_price": 60, "dividend_cost": 170})
     data = client.get("/api/backup").json()
     assert client.post("/api/restore", json={"data": data}).status_code == 200
     l = client.get("/api/portfolio").json()["lots"][0]
     assert l["shares_sold"] == pytest.approx(103.2) and l["extra_shares"] == pytest.approx(3.2)
+    assert l["sales"][0]["dividend_cost"] == 170

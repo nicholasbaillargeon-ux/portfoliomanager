@@ -20,6 +20,7 @@ import json
 import hashlib
 import os
 import sqlite3
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS sales (
     shares_sold REAL    NOT NULL,
     sale_price  REAL    NOT NULL,
     sale_fee    REAL    NOT NULL DEFAULT 0,
+    dividend_cost REAL  NOT NULL DEFAULT 0,
     notes       TEXT    NOT NULL DEFAULT '',
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -130,6 +132,19 @@ def init_db(path: str) -> None:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(SCHEMA)
+    finally:
+        conn.close()
+    upgrade_db(path)
+
+
+def upgrade_db(path: str) -> None:
+    """Add the columns newer than the file. Does nothing to an up-to-date one."""
+    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if "dividend_cost" not in {r[1] for r in conn.execute("PRAGMA table_info(sales)")}:
+            conn.execute("ALTER TABLE sales ADD COLUMN dividend_cost REAL NOT NULL DEFAULT 0")
+        conn.execute("COMMIT")
     finally:
         conn.close()
 
@@ -298,6 +313,8 @@ class SaleIn(BaseModel):
     shares_sold: float = Field(gt=0)
     sale_price: float = Field(ge=0)
     sale_fee: float = Field(default=0, ge=0)
+    # What reinvested dividends paid for shares sold beyond those bought.
+    dividend_cost: float = Field(default=0, ge=0)
     notes: str = Field(default="", max_length=500)
 
     @field_validator("sale_date")
@@ -355,12 +372,14 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
 
     # Reinvested dividends add shares that were never entered as a purchase, so a
     # lot may sell more than was bought. The bought shares are used up first, in
-    # date order; the extra ones carry no recorded cost.
+    # date order; the extra ones cost whatever dividend amount was entered with the
+    # sale. That amount only counts while the lot really has extra shares.
     bought_part: dict[int, float] = {}
     left = shares
     for s in sorted(sale_rows, key=lambda r: (r["sale_date"], r["id"])):
         bought_part[s["id"]] = min(float(s["shares_sold"]), left)
         left -= bought_part[s["id"]]
+    has_extra = sum(float(s["shares_sold"]) for s in sale_rows) > shares + 1e-9
 
     for s in sale_rows:
         sold = float(s["shares_sold"])
@@ -368,6 +387,8 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
         sfee = float(s["sale_fee"])
         proceeds = sold * sp - sfee                # net money received
         basis = cost_per_share * bought_part[s["id"]]   # purchase cost of those shares
+        if has_extra:
+            basis += float(s["dividend_cost"])
         gain = proceeds - basis
         term = classify_term(row["purchase_date"], s["sale_date"])
 
@@ -394,6 +415,7 @@ def build_lot(row: sqlite3.Row, sale_rows: list[sqlite3.Row], quote: dict[str, A
             "extra_shares": round(sold - bought_part[s["id"]], 6),
             "sale_price": sp,
             "sale_fee": sfee,
+            "dividend_cost": float(s["dividend_cost"]),
             "proceeds": proceeds,
             "cost_basis": basis,
             "gain": gain,
@@ -809,10 +831,11 @@ def api_add_sale(lot_id: int, sale: SaleIn):
                                      f"({lot['purchase_date']}).")
         # No upper limit on shares: reinvested dividends add to what was bought.
         cur = conn.execute(
-            """INSERT INTO sales (lot_id, sale_date, shares_sold, sale_price, sale_fee, notes)
-               VALUES (?,?,?,?,?,?)""",
+            """INSERT INTO sales (lot_id, sale_date, shares_sold, sale_price, sale_fee,
+                                  dividend_cost, notes)
+               VALUES (?,?,?,?,?,?,?)""",
             (lot_id, sale.sale_date, sale.shares_sold, sale.sale_price, sale.sale_fee,
-             sale.notes.strip()),
+             sale.dividend_cost, sale.notes.strip()),
         )
         return {"id": cur.lastrowid}
 
@@ -832,9 +855,10 @@ def api_update_sale(sale_id: int, sale: SaleIn):
             raise HTTPException(400, "Sale date cannot be before the purchase date "
                                      f"({row['purchase_date']}).")
         conn.execute(
-            """UPDATE sales SET sale_date=?, shares_sold=?, sale_price=?, sale_fee=?, notes=?
+            """UPDATE sales SET sale_date=?, shares_sold=?, sale_price=?, sale_fee=?,
+                                dividend_cost=?, notes=?
                WHERE id=?""",
-            (sale.sale_date, sale.shares_sold, sale.sale_price, sale.sale_fee,
+            (sale.sale_date, sale.shares_sold, sale.sale_price, sale.sale_fee, sale.dividend_cost,
              sale.notes.strip(), sale_id),
         )
     return {"ok": True}
@@ -943,7 +967,7 @@ def _build_history() -> dict[str, Any]:
                     sold += s["shares_sold"]
                     cash += s["shares_sold"] * s["sale_price"] - s["sale_fee"]
             # Money that came back out is no longer invested. Shares sold beyond
-            # those bought (reinvested dividends) never had a recorded cost.
+            # those bought (reinvested dividends) were never in this line.
             cost -= cost_per_share * min(sold, lot["shares"])
 
             held = lot["shares"] - sold
@@ -1083,6 +1107,7 @@ def export_portfolio() -> dict[str, Any]:
             "sales": [{
                 "sale_date": s["sale_date"], "shares_sold": s["shares_sold"],
                 "sale_price": s["sale_price"], "sale_fee": s["sale_fee"],
+                "dividend_cost": s["dividend_cost"],
                 "notes": s["notes"], "recorded_at": s["created_at"],
             } for s in by_lot.get(l["id"], [])],
         })
@@ -1148,9 +1173,10 @@ def import_portfolio(payload: dict[str, Any], mode: str = "replace",
             n_lots += 1
             for s in sales:
                 conn.execute(
-                    """INSERT INTO sales (lot_id, sale_date, shares_sold, sale_price, sale_fee, notes)
-                       VALUES (?,?,?,?,?,?)""",
-                    (cur.lastrowid, s.sale_date, s.shares_sold, s.sale_price, s.sale_fee,
+                    """INSERT INTO sales (lot_id, sale_date, shares_sold, sale_price, sale_fee,
+                                          dividend_cost, notes)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (cur.lastrowid, s.sale_date, s.shares_sold, s.sale_price, s.sale_fee, s.dividend_cost,
                      s.notes.strip()))
                 n_sales += 1
 
@@ -1167,6 +1193,11 @@ def _build_sample() -> None:
             os.unlink(visitors.sample_path() + suffix)
         except OSError:
             pass
+    for saved in visitors.all_saved():      # portfolios saved by an older version
+        try:
+            upgrade_db(saved)
+        except sqlite3.Error:
+            print(f"could not upgrade {saved}", file=sys.stderr)
     init_db(visitors.sample_path())
     with open(os.path.join(HERE, "sample_portfolio.json")) as fh:
         import_portfolio(json.load(fh), path=visitors.sample_path())
@@ -1345,6 +1376,7 @@ SALE_COLUMNS = [
     ("shares_sold", "Shares Sold"),
     ("sale_price", "Sale Price"),
     ("sale_fee", "Transaction Cost"),
+    ("dividend_cost", "Reinvested Dividends ($)"),
     ("proceeds", "Total Sale Proceeds"),
     ("cost_basis", "Cost Basis"),
     ("gain", "Gain/Loss"),

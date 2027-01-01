@@ -992,11 +992,17 @@ $("addForm").addEventListener("reset", () => setTimeout(addReadout, 0));
 let sellLot = null;
 
 /* Reinvested dividends add shares that were never entered as a purchase, so a
-   sale may go past the number bought. Those extra shares have no recorded cost.
-   Say so, and ask once before saving, because it could also be a typing slip. */
+   sale may go past the number bought. Their cost is the dividend amount, which
+   gets its own box whenever there are extra shares. Say so, and ask once before saving, because it could also be a typing slip. */
 const extraShares = (sh, available) => Math.max(0, +(sh - Math.max(0, available)).toFixed(6));
-const extraNote = (extra) =>
-  `<br><b>${num(extra)}</b> more than you bought: counted as shares from reinvested dividends, with no purchase cost.`;
+const extraNote = (extra, cost) =>
+  `<br><b>${num(extra)}</b> more than you bought: counted as shares from reinvested dividends, ` +
+  (cost ? `which cost <b>${usd(cost)}</b>.` : `with no cost. Enter the dividend amount to get the right gain.`);
+/* Show the dividend box only when it applies; returns the amount that counts. */
+const dividendCost = (prefix, extra) => {
+  $(`${prefix}_div_field`).hidden = !extra;
+  return extra ? parseFloat($(`${prefix}_dividend`).value) || 0 : 0;
+};
 const confirmExtra = (sh, available, symbol) => {
   const extra = extraShares(sh, available);
   return !extra || confirm(
@@ -1012,6 +1018,7 @@ function openSell(lot) {
   $("s_shares").value = lot.shares_remaining || "";
   $("s_price").value = lot.day_close != null ? lot.day_close.toFixed(2) : "";
   $("s_fee").value = 0;
+  $("s_dividend").value = 0;
   $("s_notes").value = "";
   $("s_avail").textContent = `${num(lot.shares_remaining)} shares left (bought ${prettyDate(lot.purchase_date)} at ${usd(lot.price)}). You can enter more if dividends were reinvested.`;
   sellReadout();
@@ -1031,7 +1038,8 @@ function sellReadout() {
   }
   const proceeds = sh * pr - fee;
   const extra = extraShares(sh, lot.shares_remaining);
-  const basis = lot.cost_per_share * (sh - extra);
+  const divCost = dividendCost("s", extra);
+  const basis = lot.cost_per_share * (sh - extra) + divCost;
   const gain = proceeds - basis;
   const days = Math.round((new Date(d + "T00:00") - new Date(lot.purchase_date + "T00:00")) / 86400000);
   const term = days > 365 ? "Long Term" : "Short Term";
@@ -1043,9 +1051,9 @@ function sellReadout() {
     `<br>Gain / loss: <b class="${cls(gain)}">${usdSigned(gain)}</b>` +
     `<br>Held ${days} day(s) → <span class="pill ${term === "Long Term" ? "pill-long" : "pill-short"}">${term}</span>` +
     `<br>Shares remaining after this sale: <b>${num(Math.max(0, +left.toFixed(6)))}</b>` +
-    (extra ? extraNote(extra) : "");
+    (extra ? extraNote(extra, divCost) : "");
 }
-["s_shares", "s_price", "s_fee", "s_sale_date"].forEach((id) => $(id).addEventListener("input", sellReadout));
+["s_shares", "s_price", "s_fee", "s_dividend", "s_sale_date"].forEach((id) => $(id).addEventListener("input", sellReadout));
 
 $("sellForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1054,6 +1062,7 @@ $("sellForm").addEventListener("submit", async (e) => {
     shares_sold: parseFloat($("s_shares").value),
     sale_price: parseFloat($("s_price").value),
     sale_fee: parseFloat($("s_fee").value) || 0,
+    dividend_cost: dividendCost("s", extraShares(parseFloat($("s_shares").value), sellLot.shares_remaining)),
     notes: $("s_notes").value.trim(),
   };
   if (!confirmExtra(body.shares_sold, sellLot.shares_remaining, sellLot.symbol)) return;
@@ -1137,7 +1146,7 @@ function editReadout() {
 
   if (remaining < -1e-9) {
     parts.push(`${num(sold)} sold, <b>${num(+(-remaining).toFixed(6))}</b> more than bought ` +
-      `(shares from reinvested dividends, no purchase cost)`);
+      `(shares from reinvested dividends)`);
   } else {
     if (sold > 0) parts.push(`${num(sold)} sold, <b>${num(+remaining.toFixed(6))}</b> would remain`);
     // Unrealized gain on what is still held, at the latest closing price.
@@ -1154,7 +1163,7 @@ function editReadout() {
   for (const s of [...editLot.sales].sort((a, b) => a.sale_date.localeCompare(b.sale_date) || a.id - b.id)) {
     const fromBought = Math.min(s.shares_sold, left);
     left -= fromBought;
-    const basis = perShare * fromBought;
+    const basis = perShare * fromBought + (remaining < -1e-9 ? s.dividend_cost : 0);
     const gain = s.proceeds - basis;
     const days = Math.round(
       (new Date(s.sale_date + "T00:00") - new Date(buyDate + "T00:00")) / 86400000);
@@ -1271,6 +1280,7 @@ function openSaleEdit(sale) {
   $("se_shares").value = sale.shares_sold;
   $("se_price").value = sale.sale_price;
   $("se_fee").value = sale.sale_fee;
+  $("se_dividend").value = sale.dividend_cost;
   $("se_notes").value = sale.notes || "";
   $("se_avail").textContent = `${num(editSale.available)} shares bought and not sold elsewhere. You can enter more if dividends were reinvested.`;
   $("saleEditLot").hidden = !lot;
@@ -1291,7 +1301,8 @@ function saleEditReadout() {
   }
   const proceeds = sh * pr - fee;
   const extra = extraShares(sh, s.available);
-  const basis = s.cost_per_share * (sh - extra);
+  const divCost = dividendCost("se", extra);
+  const basis = s.cost_per_share * (sh - extra) + divCost;
   const gain = proceeds - basis;
   const days = Math.round((new Date(d + "T00:00") - new Date(s.purchase_date + "T00:00")) / 86400000);
   const term = days > 365 ? "Long Term" : "Short Term";
@@ -1300,10 +1311,10 @@ function saleEditReadout() {
     `<br>Gain (loss): <b class="${cls(gain)}">${usdAcct(gain)}</b> · ` +
     `<span class="pill ${term === "Long Term" ? "pill-long" : "pill-short"}">${term}</span>` +
     (term !== s.term ? ` <b class="neg">(was ${esc(s.term)})</b>` : "") +
-    (extra ? extraNote(extra) : "") +
+    (extra ? extraNote(extra, divCost) : "") +
     (days < 0 ? `<br><b class="neg">The sale would be before the purchase.</b>` : "");
 }
-["se_shares", "se_price", "se_fee", "se_sale_date"].forEach((id) => $(id).addEventListener("input", saleEditReadout));
+["se_shares", "se_price", "se_fee", "se_dividend", "se_sale_date"].forEach((id) => $(id).addEventListener("input", saleEditReadout));
 
 $("saleEditForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1312,6 +1323,7 @@ $("saleEditForm").addEventListener("submit", async (e) => {
     shares_sold: parseFloat($("se_shares").value),
     sale_price: parseFloat($("se_price").value),
     sale_fee: parseFloat($("se_fee").value) || 0,
+    dividend_cost: dividendCost("se", extraShares(parseFloat($("se_shares").value), editSale.available)),
     notes: $("se_notes").value.trim(),
   };
   if (!confirmExtra(body.shares_sold, editSale.available, editSale.symbol)) return;

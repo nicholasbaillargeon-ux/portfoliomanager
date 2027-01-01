@@ -60,6 +60,11 @@ def saved(key: str | None) -> str | None:
     return path if path and os.path.exists(path) else None
 
 
+def all_saved() -> list[str]:
+    found = (os.path.join(e.path, "portfolio.db") for e in os.scandir(ROOT) if e.is_dir())
+    return [p for p in found if os.path.exists(p)]
+
+
 def database(write: bool) -> str:
     key = visitor.get()
     path = saved(key)

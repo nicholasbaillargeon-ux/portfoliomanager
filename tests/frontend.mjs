@@ -307,9 +307,13 @@ const sro = $("sellReadout").textContent;
 check("sell previews proceeds", sro.includes("$4,000.00"), sro.replace(/\s+/g, " ").slice(0, 120));
 check("sell previews the tax term", /Long Term|Short Term/.test(sro));
 check("sell previews shares remaining", sro.includes("Shares remaining"));
+check("no dividend box for an ordinary sale", $("s_div_field").hidden);
 $("s_shares").value = "99999"; fire($("s_shares"), "input");
 check("selling past the shares bought is explained", /more than you bought.*reinvested dividends/.test($("sellReadout").textContent));
 check("the form accepts more shares than were bought", $("s_shares").checkValidity());
+check("the dividend box appears with extra shares", !$("s_div_field").hidden);
+$("s_dividend").value = "170"; fire($("s_dividend"), "input");
+check("the dividend amount is shown as the cost", /which cost \$170\.00/.test($("sellReadout").textContent));
 {
   const ask = w.confirm, before = (await (await fetch(BASE + "/api/portfolio")).json()).sales.length;
   let asked = "";

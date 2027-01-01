@@ -366,3 +366,33 @@ def test_update_sale_validates_its_fields(client, buy, sell):
     assert client.put(f"/api/sales/{sid}", json=_sale_body(shares_sold=0)).status_code == 422
     assert client.put(f"/api/sales/{sid}", json=_sale_body(sale_price=-1)).status_code == 422
     assert client.put(f"/api/sales/{sid}", json=_sale_body(sale_date="not-a-date")).status_code in (400, 422)
+
+
+def test_reinvested_dividends_are_the_cost_of_the_extra_shares(client, buy, sell):
+    lot = buy(shares=100, price=50.0)
+    sid = client.post(f"/api/lots/{lot}/sales", json=_sale_body(
+        shares_sold=103.2, sale_price=60.0, dividend_cost=170.0)).json()["id"]
+    s = lot_of(client)["sales"][0]
+    assert s["cost_basis"] == pytest.approx(5170) and s["gain"] == pytest.approx(6192 - 5170)
+    client.put(f"/api/sales/{sid}", json=_sale_body(shares_sold=103.2, sale_price=60.0, dividend_cost=180.0))
+    assert lot_of(client)["sales"][0]["cost_basis"] == pytest.approx(5180)
+    assert client.put(f"/api/sales/{sid}", json=_sale_body(dividend_cost=-1)).status_code == 422
+
+
+def test_the_dividend_amount_is_ignored_without_extra_shares(client, buy):
+    lot = buy(shares=100, price=50.0)
+    client.post(f"/api/lots/{lot}/sales", json=_sale_body(shares_sold=40, dividend_cost=170.0))
+    assert lot_of(client)["sales"][0]["cost_basis"] == pytest.approx(2000)
+
+
+def test_a_database_from_before_the_dividend_box_is_upgraded(app_mod, tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    c = sqlite3.connect(path)
+    c.executescript(app_mod.SCHEMA.replace("    dividend_cost REAL  NOT NULL DEFAULT 0,\n", ""))
+    c.execute("INSERT INTO lots (id, stock_name, symbol, purchase_date, shares, price) VALUES (1,'KO','KO','2024-01-02',10,50)")
+    c.execute("INSERT INTO sales (lot_id, sale_date, shares_sold, sale_price) VALUES (1,'2025-01-02',4,60)")
+    c.commit(); c.close()
+    app_mod.upgrade_db(path); app_mod.upgrade_db(path)
+    c = sqlite3.connect(path)
+    assert c.execute("SELECT shares_sold, sale_price, dividend_cost FROM sales").fetchall() == [(4, 60, 0)]

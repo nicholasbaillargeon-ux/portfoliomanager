@@ -151,3 +151,19 @@ def test_the_owners_copy_has_no_visitors(client):
     assert d["private"] is False and d["sample"] is False
     assert client.post("/api/link").status_code == 404
     assert client.post("/open", json={"key": "0" * 32}).status_code == 404
+
+
+def test_a_saved_portfolio_from_an_older_version_still_works_after_an_update(public):
+    import sqlite3
+    a = browser(public)
+    a.post("/api/lots", json=LOT)
+    path = public.visitors.all_saved()[0]
+    c = sqlite3.connect(path)
+    c.execute("ALTER TABLE sales DROP COLUMN dividend_cost")
+    c.commit(); c.close()
+    importlib.reload(public)            # the container starting on the new version
+    lots = a.get("/api/portfolio").json()["lots"]
+    lot = next(l for l in lots if l["symbol"] == "KO" and l["shares"] == 7)
+    r = a.post(f"/api/lots/{lot['id']}/sales", json={
+        "sale_date": "2025-01-02", "shares_sold": 7.5, "sale_price": 60, "dividend_cost": 20})
+    assert r.status_code == 200

@@ -514,6 +514,11 @@
           <label for="s_fee">Transaction Cost ($)</label>
           <input id="s_fee" type="number" step="any" min="0" value="0">
         </div>
+        <div class="field span-all" id="s_div_field" hidden>
+          <label for="s_dividend">Dividends Reinvested in the Extra Shares ($)</label>
+          <input id="s_dividend" type="number" step="any" min="0" value="0">
+          <span class="hint">Total dividend dollars that bought the extra shares, from the broker's statement. This is their cost for taxes. Leave it at 0 if you don't know.</span>
+        </div>
         <div class="field span-all">
           <label for="s_notes">Notes</label>
           <input id="s_notes" placeholder="Optional">
@@ -594,6 +599,11 @@
         <div class="field">
           <label for="se_fee">Transaction Cost ($)</label>
           <input id="se_fee" type="number" step="any" min="0">
+        </div>
+        <div class="field span-all" id="se_div_field" hidden>
+          <label for="se_dividend">Dividends Reinvested in the Extra Shares ($)</label>
+          <input id="se_dividend" type="number" step="any" min="0" value="0">
+          <span class="hint">Total dividend dollars that bought the extra shares, from the broker's statement. This is their cost for taxes. Leave it at 0 if you don't know.</span>
         </div>
         <div class="field span-all">
           <label for="se_notes">Notes</label>
